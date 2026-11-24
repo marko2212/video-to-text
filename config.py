@@ -132,7 +132,20 @@ OUTPUT_TOKEN_CAP_GUARD: int = 1900
 # the running median of the chunks answered so far is split in two and both
 # halves are sent again, once; a half that is still thin is kept and marked in
 # the transcript.
-THIN_CHUNK_SHARE: float = 0.5
+# Raised from 0.5 on 2026-11-24, after two parts that had lost speech passed
+# under it: 108 words/min against 159 (0.68; 197 words missing, found 2026-11-20
+# only by a local pass of the whole recording) and 88 against 156 (0.56; 392
+# words where a second pass of the same stretch gave 650–680). Replayed over the
+# 169 saved parts measured against their speech (runs since 2026-11-16), 0.75
+# sends six parts more than 0.5 did: those two, and four whose second answer or
+# a local pass held about as many words (0.61–0.72). 0.80 would add seven more,
+# at 0.76–0.80, none known to have lost speech. Four parts in five sit above
+# 0.85. Speech is lost above the bar too (one part at 0.86 was 85 words short):
+# no rate catches everything, which is what a whole-recording verify is for. A
+# false alarm costs one part sent again (~$0.03 for five minutes) and, when its
+# halves stay under, local Whisper over that part and a ⚠️ saying it heard
+# nothing more; a missed part costs the speech.
+THIN_CHUNK_SHARE: float = 0.75
 # The guard stays silent while the median itself is under this: a recording
 # that is mostly silence, music or a demo has no typical rate to compare with,
 # and re-sending its quiet chunks would only cost money.

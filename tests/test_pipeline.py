@@ -900,6 +900,36 @@ def test_an_only_chunk_cannot_be_thin_and_a_quiet_recording_never_is(pipeline):
     assert "⚠️" not in pipeline.output.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("part", ["002", "000"])  # judged at once, or at the end
+@pytest.mark.parametrize(
+    ("words", "sent_again"),
+    [
+        # Two real parts that had lost speech came back at 0.56 and 0.68 of
+        # their run's typical rate, above the half the guard used to ask for.
+        (342, True),  # 68 words/min against 120: 0.57
+        (420, True),  # 84 words/min against 120: 0.70
+        (540, False),  # 108 words/min against 120: 0.90, ordinary slower speech
+    ],
+)
+def test_a_part_a_third_short_is_sent_again_and_slower_speech_is_not(
+    pipeline, part, words, sent_again
+):
+    def answer(name, ms):
+        if name == f"chunk_{part}":
+            return _text(_speech(words), tokens=words)
+        # 120 words/min everywhere else, the halves of a split part included.
+        return _text(_speech(300 if name[-1].isalpha() else 600), tokens=400)
+
+    client = FakeClient(answer)
+    pipeline.run(_tone(15 * MINUTE), client)
+
+    calls = [name for name, _ in client.calls]
+    assert calls[:3] == ["chunk_000", "chunk_001", "chunk_002"]
+    assert calls[3:] == ([f"chunk_{part}a", f"chunk_{part}b"] if sent_again else [])
+    records = pipeline.spent[-1]["chunks"]
+    assert not any(r["thin"] for r in records)
+
+
 # --- a looped answer: the model repeats itself instead of transcribing -----------
 
 

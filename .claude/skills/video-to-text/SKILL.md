@@ -79,10 +79,13 @@ The answer is one JSON object on standard output; progress goes to standard erro
      could not run (a warning says why) or the backend is not installed;
    - the recording is shorter than five minutes, so it is one part with nothing to compare
      it with, and the words are few for its length;
-   - a part's words per minute are well below the others' (two thirds or less) without
-     being flagged: the guard only flags half or less, and on 2026-11-20 such a part
-     (108 against about 155) had lost 197 words that only a check of the whole recording
-     found.
+   - a part's words per minute are well below the others' without being flagged. The
+     guard sends a part again under three quarters of the median of the parts before
+     it (the first part: of all the others); it used to take half, and let through two
+     parts that had lost speech — 108 against 159 (197 words, found 2026-11-20 only by
+     a check of the whole recording) and 88 against 156 (2026-11-24, about 270). A part
+     the guard passed can still have lost some (one at 0.86 of the others was 85 words
+     short), so a part clearly slower than the rest of the meeting is worth naming.
 
    Then say so, and offer to repeat with `--verify medium --overwrite`: a local Whisper
    pass over the whole recording adds what the OpenAI answer lacks anywhere (paragraphs

@@ -216,8 +216,9 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
   against 124 in a local faster-whisper pass of the same audio). Neither reached the
   output cap, so the only guard there was never fired; a words-per-minute comparison per
   chunk found them. Now `_transcribe_span` counts each answer's words per minute and
-  treats one under **50 % of the running median** of the chunks answered so far
-  (`THIN_CHUNK_SHARE`) as incomplete, exactly like a capped one: split in two, both
+  treats one under **75 % of the running median** of the chunks answered so far
+  (`THIN_CHUNK_SHARE`; 50 % until 2026-11-24, see the next bullet) as
+  incomplete, exactly like a capped one: split in two, both
   halves sent again, once; a half still thin is kept with a `⚠️ … far fewer words than
   expected (1 a minute against about 120 in the rest)` line. Pieces already flagged thin
   do not vote in the median, so one bad chunk cannot lower the bar for the next. The
@@ -235,6 +236,27 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
   A local pass over the parts still flagged after the split *is* the default since
   2026-11-20 ("Parts still incomplete are filled…", below): it costs the time of those
   parts, not of the recording.
+- **The thin bar is three quarters of the typical rate, not a half** *(2026-11-24)*. Two
+  parts that had lost speech passed under the half: 40:03–45:05 of a 48-minute meeting
+  (row 241: 108 words/min against 159, 0.68; 197 words missing, found only by the
+  whole-recording `--verify`; the run before it, row 240, had 596 words there against
+  390) and 50:04–55:06 of a 61-minute meeting (row 254: 88 against 156, 0.56; 392 words,
+  where a second pass of 50:00–55:10 through four models gave 650–680). The guard was
+  replayed read-only (numbers only) over History: the 169 parts measured against their
+  speech (runs since 2026-11-16) and, as a cross-check, `app.log`. At 75 %, six parts
+  more than at 50 % fall under the bar — those two, and four that were complete (a
+  second answer or a `--verify` pass held about as many words: 0.68, 0.61 and 0.65 for
+  one half in two runs, 0.72 for a first part); at 80 % seven more, at 0.76–0.80, none
+  known to have lost speech; four parts in five sit above 0.85. So 75 %: both losses
+  with a margin, and a false alarm in four of those 25 runs. A false alarm costs one part sent
+  again (~$0.03) and, because the halves of slow speech stay under too, local Whisper
+  over that part and a `⚠️` that it heard nothing more. **What the bar cannot do:** the
+  same History shows losses at every ratio — row 240's part 35:02 was 85 words short at
+  0.86 (row 241 answered it in full), and on 2026-11-16, measured against whole length,
+  parts 007 and 013 of an 84-minute meeting lost 138 and 75 words at 0.76 and 0.80 —
+  while slow speech goes down to 0.61. Words per minute separate an answer that lost
+  most of a part from one that lost a minute only when the minute is a large share; the
+  whole-recording `--verify` stays the check for a meeting that matters.
 - **The first chunk is judged once the others are back, and sent again only if it holds
   sound** *(2026-11-15)*. The guard above compares a chunk with the chunks *before* it,
   so the first one was taken as it came — and that is where the losses were. The first
@@ -248,8 +270,8 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
   quarter-second windows were within 20 dB of the loud level of the chunks that answered
   normally, against 40–80 % in those chunks. So, after the last chunk,
   `_judge_unjudged` takes every chunk that was answered with no floor in force, holds it
-  against the median of all the *other* chunks, and if it is under half **and holds
-  sound** (`_holds_sound`: at least `THIN_RECHECK_MIN_SOUND_SHARE`, a fifth, of its
+  against the median of all the *other* chunks, and if it is under the same share (half
+  then, three quarters since 2026-11-24) **and holds sound** (`_holds_sound`: at least `THIN_RECHECK_MIN_SOUND_SHARE`, a fifth, of its
   windows that loud), splits it and sends the halves like any other thin chunk. It
   writes the same split marker a thin answer leaves when caught at once, so the halves
   are sent, saved, counted and resumed by `_transcribe_span` as before; the first answer
@@ -1561,6 +1583,9 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
 - **A thin first part is caught too** *(2026-11-15)*: the part that had nothing before it
   to be compared with is judged once the others are back and, if it holds sound, sent
   again in two halves; a silent start is left alone
+- **A part a third short is caught too** *(2026-11-24)*: the thin bar is three quarters
+  of the typical words per minute, not a half (`THIN_CHUNK_SHARE` 0.75), after two parts
+  that had lost speech passed at 0.56 and 0.68
 - **A thin part can be explained afterwards** *(2026-11-16)*: words per minute are
   counted over the part's speech, so a mostly silent part is no longer marked; a split
   part keeps OpenAI's first answer in its saved parts; every part logs its speech,
@@ -1638,7 +1663,7 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
 **Quality / infrastructure**
 - Modular refactor (config/audio/transcribe/align/db/exceptions/logger), type hints + docstrings
 - **ruff: 0 errors** (down from 74), `ruff format` clean; modern ruff config (`[tool.ruff.lint]`, `target-version=py312`, plus D/RUF/PTH/T20/S)
-- **pytest: 522 tests** (DB CRUD + PRAGMAs + schema migration + preferences, AI titles and their script check, recordings from a folder, the picture of the sound and the slider that leaves part of a recording out, SRT/formatting helpers, frame selection and dedup, count/cost estimates, `.env` overrides, the OpenAI pipeline and vision step against fake clients and a fake network, the thin-chunk guard, the per-chunk log lines and records, the kept parts, the log file, the cross-check on synthetic transcripts, checkpoints, transliteration, the backfill, the upload queue and its count, batched local decoding, the questions before a delete, headless UI flows with AppTest) — no network, no ffmpeg; the regression tests were each checked to fail with their bug put back
+- **pytest: 528 tests** (DB CRUD + PRAGMAs + schema migration + preferences, AI titles and their script check, recordings from a folder, the picture of the sound and the slider that leaves part of a recording out, SRT/formatting helpers, frame selection and dedup, count/cost estimates, `.env` overrides, the OpenAI pipeline and vision step against fake clients and a fake network, the thin-chunk guard, the per-chunk log lines and records, the kept parts, the log file, the cross-check on synthetic transcripts, checkpoints, transliteration, the backfill, the upload queue and its count, batched local decoding, the questions before a delete, headless UI flows with AppTest) — no network, no ffmpeg; the regression tests were each checked to fail with their bug put back
 - **CI** (GitHub Actions): ruff + format check + pytest on Python 3.12 and 3.13 (`uv sync --locked`), plus a job with the offline engine installed
 - **Makefile**: `run` / `sync` (keeps the offline engine) / `sync-local` / `lint` / `format` / `test` / `check` / `clean` / `reset`
 - **Localhost-only by default** (`.streamlit/config.toml`, compose `127.0.0.1`), usage statistics off *(2026-09-25)*
@@ -1853,23 +1878,25 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       Their recordings are still in the project's `Meeting` folder. Running them again
       now recovers the start (about $0.13 and $0.10 for the two shorter ones, $0.26 for
       the long one); row 222 is the stand-up's first, incomplete run and 223 its verified one.
-- [ ] **A part that loses a stretch without falling to half the others' rate is not
+- [x] **A part that loses a stretch without falling to half the others' rate is not
       flagged, so nothing fills it** (found 2026-11-20, rows 240–241). Part 40:03–45:05
       of a 48-minute meeting came back with 108 words/min against about 155 and had lost
       197 words at 40:50–42:30, which only the whole-recording `--verify` found; the
       automatic local fill (§3, "Parts still incomplete…") takes flagged parts only.
-      Option, free since no request is sent again: let the local fill (not the paid
-      resend) also take parts under about two thirds of the median. First, read-only:
-      how many saved parts fall between a half and two thirds, and in the rows with
-      `verified`, how often a stretch was added inside such a part. The owner decides.
+      *Done 2026-11-24 the other way, after a second such part (row 254, 0.56): the
+      owner had the bar itself raised, so the paid resend takes it and the local fill
+      follows when the halves stay under — `THIN_CHUNK_SHARE` 0.75 (§3, "The thin bar is
+      three quarters…", with the replay over History). Losses above the bar remain
+      (0.76–0.86 seen); the whole-recording `--verify` is the check for those.*
 - [ ] **A short last part can lose its closing sentence, and no guard sees it** (found
       2026-11-15, one observation, synthetic English speech). A 2:09 recording cut into
       one-minute parts ended with a 13 s part (1:55–2:08). `gpt-4o-transcribe` answered
       that part with 19 words and left out the last sentence, spoken at 2:02–2:08 ("Point
       14. That is all for today, thank you, and see you next week." — 14 words); the same
       recording sent as one part had it, and so did a local `small` pass. The thin-chunk
-      guard stayed silent: 82 words/min against a median of about 123 is above its 50 %,
-      and a 14-word loss is under the cross-check's 25-word minimum too. A 13 s part only
+      guard stayed silent: 82 words/min against a median of about 123 was above its 50 %
+      (since 2026-11-24 the bar is 75 %, but a 13 s part has less than the 30 s of speech
+      the guard needs, so it is still not judged), and a 14-word loss is under the cross-check's 25-word minimum too. A 13 s part only
       happens here because of the one-minute setting, but with the default five minutes a
       recording still ends in a part of any length from 10 s up (`MIN_TAIL_SECONDS`).
       Options to weigh, none tried: join a tail shorter than a minute or so to the part
@@ -2053,6 +2080,19 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ---
 
 ## 6. Journal
+
+### 2026-11-24 — The thin bar is three quarters of the typical rate
+
+*Personal laptop, a session started from another one.* The owner asked for the bar to go
+up after a second part that had lost speech passed under the half (row 254, 50:04–55:06,
+88 words/min against 156; the first was row 241's 40:03, 108 against 159). Replayed the
+guard read-only over History (numbers only) and `app.log`; the figures and the choice are
+in §3, "The thin bar is three quarters…". `THIN_CHUNK_SHARE` 0.5 → 0.75, with its reason
+in `config.py`; a test sends a part at 0.57 and 0.70 of the rest again (in the middle and
+as the first part) and leaves one at 0.90 alone — four of its six cases fail at 0.5.
+README (features, `SEGMENT_DURATION_MINUTES`) and the repo's skill (step 4, third case)
+say three quarters. Committed and pushed on the owner's word; the personal skill's rules
+that said "two thirds" now say three quarters too.
 
 ### 2026-11-20 — Parts still incomplete are filled from local Whisper by themselves
 
