@@ -290,7 +290,7 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         metavar="CODE",
         help="a language spoken in the meeting, e.g. sr; repeat for several "
-        "(default: LIVE_LANGUAGES, or any language)",
+        "(default: the page's Settings, else LIVE_LANGUAGES, else sr, en, mk)",
     )
     live_command.add_argument(
         "--keyword",
@@ -303,7 +303,7 @@ def _parser() -> argparse.ArgumentParser:
     live_command.add_argument(
         "--any-language",
         action="store_true",
-        help="let the model recognise the language, whatever LIVE_LANGUAGES says",
+        help="let the model recognise the language, whatever the settings say",
     )
     live_command.add_argument(
         "--no-keywords",
@@ -318,7 +318,15 @@ def _parser() -> argparse.ArgumentParser:
     live_command.add_argument(
         "--delay",
         choices=LIVE_DELAYS,
-        help="sooner text against fewer wrong words (default: LIVE_DELAY)",
+        help="sooner text against fewer wrong words "
+        "(default: the page's Settings, else LIVE_DELAY)",
+    )
+    live_command.add_argument(
+        "--who",
+        action=argparse.BooleanOptionalAction,
+        help="mark each paragraph with who spoke, Me (the microphone) or Them "
+        "(the speakers); needs both devices "
+        "(default: the page's Settings, else LIVE_WHO, else on)",
     )
     live_command.add_argument(
         "--no-microphone",
@@ -872,9 +880,10 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
         raise CommandError("Give --language or --any-language, not both.")
     if args.no_keywords and args.keywords:
         raise CommandError("Give --keyword or --no-keywords, not both.")
+    set_languages, set_delay, set_who = live.chosen_settings()
     languages = [code.strip().lower() for code in args.languages or []]
     if not languages and not args.any_language:
-        languages = split_list(settings.live_languages)
+        languages = list(set_languages)
     keywords = args.keywords or []
     if not keywords and not args.no_keywords:
         keywords = split_list(settings.live_keywords)
@@ -898,9 +907,10 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
         languages=tuple(languages),
         keywords=tuple(keywords),
         prompt=settings.live_prompt if args.prompt is None else args.prompt,
-        delay=args.delay or settings.live_delay,
+        delay=args.delay or set_delay,
         microphone=not args.no_microphone,
         max_minutes=max(0.0, args.max_minutes),
+        who=set_who if args.who is None else args.who,
     )
 
 
@@ -961,6 +971,7 @@ def _live(args: argparse.Namespace) -> int:
             "model": LIVE_MODEL,
             "languages": list(request.languages),
             "delay": request.delay,
+            "who": request.who,
             "started_at": result.started_at,
             "seconds": result.seconds,
             "seconds_sent": result.seconds_sent,

@@ -505,6 +505,13 @@ LIVE_LANGUAGES: tuple[str, ...] = (
     "mr", "ms", "ne", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sr",
     "sv", "sw", "ta", "th", "tl", "tr", "uk", "ur", "vi", "zh",
 )  # fmt: skip
+# The languages a live transcript expects unless told otherwise: the owner's
+# meetings are in Serbian, English and Macedonian (his choice, 2026-12-05).
+# Somebody else's go into Settings on the page, or LIVE_LANGUAGES in `.env`,
+# where LIVE_ANY_LANGUAGE stands for "let the model recognise the language"
+# (an empty line there means "not set").
+DEFAULT_LIVE_LANGUAGES: str = "sr,en,mk"
+LIVE_ANY_LANGUAGE: str = "any"
 # How long the model waits for context before it writes a word: sooner text
 # against fewer wrong words. OpenAI names no milliseconds for the levels.
 LIVE_DELAYS: tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh")
@@ -548,6 +555,27 @@ LIVE_JOIN_GAP_SECONDS: float = 4.0
 # A turn with less speech than this (a click, a cough) is dropped, not sent
 # for a final text. The API itself refuses a commit under 100 ms.
 LIVE_MIN_SPEECH_MS: int = 300
+# Who speaks, without a model for it: the speakers and the microphone are two
+# devices, so a frame in which the speakers are loud is the others' ("them"),
+# and one in which only the microphone is loud is the owner's ("me"). Without
+# a headset the microphone also hears the speakers, which is why the speakers
+# decide first. A turn gets a side's label when at least LIVE_WHO_SHARE of its
+# voiced frames are that side's, else the label for both. When the other side
+# alone is heard for LIVE_WHO_SWITCH_MS in a row the turn ends there and a new
+# one begins, without waiting for a pause: an answer that follows a question
+# at once gets its own paragraph. Those frames are held back meanwhile, so the
+# first word of the answer is not sent with the question. Neither number has
+# seen a real call yet.
+LIVE_WHO_THEM: str = "them"
+LIVE_WHO_ME: str = "me"
+LIVE_WHO_BOTH: str = "both"
+LIVE_WHO_LABELS: dict[str, str] = {
+    LIVE_WHO_THEM: "Them",
+    LIVE_WHO_ME: "Me",
+    LIVE_WHO_BOTH: "Both",
+}
+LIVE_WHO_SHARE: float = 0.75
+LIVE_WHO_SWITCH_MS: int = 300
 # OpenAI closes a Realtime session after 60 minutes: the app opens a new one
 # between two turns once a session is this old.
 LIVE_SESSION_MINUTES: float = 50.0
@@ -674,9 +702,12 @@ class Settings(BaseSettings):
             (needs the offline backend; on).
         local_fill_model: The local model for that (``medium``).
         live_languages: Languages spoken in live transcripts, as codes separated
-            by commas (``sr,en``); empty lets the model recognise them.
+            by commas (``sr,en,mk`` unless set); empty lets the model
+            recognise them, which ``.env`` asks for with ``any``.
         live_delay: How long the live model waits before writing a word (one
             of ``LIVE_DELAYS``).
+        live_who: Mark each paragraph of a live transcript with who spoke,
+            the microphone's side or the speakers' (on).
         live_keywords: Names and terms the live model should recognise,
             separated by commas.
         live_prompt: A sentence about the meetings, given to the live model.
@@ -724,11 +755,15 @@ class Settings(BaseSettings):
     local_fill: bool = Field(default=True)
     local_fill_model: str = Field(default=DEFAULT_LOCAL_FILL_MODEL)
     # The live transcript. LIVE_LANGUAGES: the languages spoken in the
-    # meetings, as codes separated by commas ("sr,en"); empty leaves the model
-    # to recognise them. LIVE_KEYWORDS: names and terms it should know, also
-    # separated by commas. LIVE_PROMPT: a sentence about the meetings.
-    live_languages: str = Field(default="")
+    # meetings, as codes separated by commas ("sr,en"), or "any" to leave the
+    # model to recognise them. LIVE_WHO=false: no "Me:" / "Them:" before the
+    # paragraphs. LIVE_KEYWORDS: names and terms the model should know, also
+    # separated by commas. LIVE_PROMPT: a sentence about the meetings. The
+    # languages, the delay and the labels are also in Settings on the page,
+    # and what is chosen there is used instead of these.
+    live_languages: str = Field(default=DEFAULT_LIVE_LANGUAGES)
     live_delay: str = Field(default=DEFAULT_LIVE_DELAY)
+    live_who: bool = Field(default=True)
     live_keywords: str = Field(default="")
     live_prompt: str = Field(default="")
     # Not for .env: the page hands the key typed into its sidebar to the live
@@ -762,9 +797,13 @@ class Settings(BaseSettings):
 
         Capitals, spaces and semicolons are a way of typing, not a mistake:
         ``SR; en`` is read as ``sr,en`` (a wrong setting stops the whole app,
-        so only a code that really is unknown may do that).
+        so only a code that really is unknown may do that). ``any`` stands
+        for no language named: an empty line in ``.env`` cannot say that, it
+        means "not set".
         """
         codes = [code.lower() for code in split_list(value.replace(";", ","))]
+        if codes == [LIVE_ANY_LANGUAGE]:
+            return ""
         unknown = [code for code in codes if code not in LIVE_LANGUAGES]
         if unknown:
             raise ValueError(

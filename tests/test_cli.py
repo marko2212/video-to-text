@@ -555,6 +555,7 @@ def test_live_listens_with_the_settings_and_reports_the_session(
         "model": config.LIVE_MODEL,
         "languages": ["sr", "en"],
         "delay": config.DEFAULT_LIVE_DELAY,
+        "who": True,
         "started_at": "2026-12-04 23:30:00",
         "seconds": 62.0,
         "seconds_sent": 30.0,
@@ -612,6 +613,52 @@ def test_live_can_be_told_to_leave_the_settings_out(capsys, live_run, monkeypatc
     assert (spoken.languages, spoken.keywords) == (("mk",), ("-x",))
     # And a setting typed with capitals and a semicolon is read, not refused.
     assert config.get_settings().live_languages == "sr,en"
+
+
+def test_live_expects_the_owners_three_languages_until_told_otherwise(
+    capsys, live_run, monkeypatch
+):
+    code, answer = _call(capsys, "live")
+
+    assert (code, answer["languages"]) == (0, ["sr", "en", "mk"])
+    assert live_run[0].who
+
+    # `.env` cannot say "any language" with an empty line: that means "not set".
+    monkeypatch.setenv("LIVE_LANGUAGES", "Any")
+    monkeypatch.setenv("LIVE_WHO", "false")
+    config.get_settings.cache_clear()
+    _call(capsys, "live")
+
+    assert (live_run[1].languages, live_run[1].who) == ((), False)
+
+
+def test_live_takes_what_settings_on_the_page_keep_and_options_replace_it(
+    capsys, live_run, monkeypatch
+):
+    """Set once in the sidebar, it holds for a session started by a command too."""
+    monkeypatch.setenv("LIVE_LANGUAGES", "de")
+    monkeypatch.setenv("LIVE_DELAY", "minimal")
+    config.get_settings.cache_clear()
+    db.init_db()
+    db.set_preference("live_languages", "mk, en")
+    db.set_preference("live_delay", "high")
+    db.set_preference("live_who", "off")
+
+    _call(capsys, "live")
+    _call(capsys, "live", "--language", "sr", "--delay", "low", "--who")
+    _call(capsys, "live", "--any-language")
+
+    kept, told, any_language = live_run
+    assert (kept.languages, kept.delay, kept.who) == (("mk", "en"), "high", False)
+    assert (told.languages, told.delay, told.who) == (("sr",), "low", True)
+    assert any_language.languages == ()
+
+    # "Any language", chosen on the page, is a choice too; --no-who over "on".
+    db.set_preference("live_languages", "")
+    db.set_preference("live_who", "on")
+    _call(capsys, "live", "--no-who")
+
+    assert (live_run[3].languages, live_run[3].who) == ((), False)
 
 
 def test_live_takes_the_key_the_page_hands_over(capsys, live_run, monkeypatch):

@@ -173,12 +173,12 @@ def test_without_a_key_a_local_run_is_saved_untitled(
 def test_the_title_settings_are_kept_for_the_next_session():
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
     [mode] = test.sidebar.radio
-    [model] = test.sidebar.selectbox
+    model = test.sidebar.selectbox(key="title_model")
     assert mode.value == config.TITLE_MODE_OFF
     assert model.disabled  # nothing to choose while titles are off
 
     mode.set_value(config.TITLE_MODE_REPLACE).run()
-    test.sidebar.selectbox[0].set_value("gpt-5.4-mini").run()
+    test.sidebar.selectbox(key="title_model").set_value("gpt-5.4-mini").run()
 
     assert db.get_preferences() == {
         "title_mode": config.TITLE_MODE_REPLACE,

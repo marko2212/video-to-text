@@ -16,6 +16,10 @@ from config import (
     ANSWER_MAX_TOKENS,
     ANSWER_TIMEOUT_SECONDS,
     ANSWER_TRANSCRIPT_MAX_CHARS,
+    LIVE_WHO_BOTH,
+    LIVE_WHO_LABELS,
+    LIVE_WHO_ME,
+    LIVE_WHO_THEM,
 )
 from exceptions import AnswerError
 from logger import get_logger
@@ -26,7 +30,12 @@ _PROMPT = (
     "You help the user during a meeting that is still going on. The first user "
     "message is the meeting's live transcript so far: speech recognised by a "
     "machine, so names and terms may be misheard, and the times in brackets are "
-    "from the start of the meeting. The speakers are not labelled. Answer the "
+    "from the start of the meeting. A paragraph may begin, after its time, with "
+    f'"{LIVE_WHO_LABELS[LIVE_WHO_ME]}:" (said by the user, into this computer\'s '
+    f'microphone), "{LIVE_WHO_LABELS[LIVE_WHO_THEM]}:" (said by the others in '
+    f'the call, without telling them apart) or "{LIVE_WHO_LABELS[LIVE_WHO_BOTH]}:" '
+    "(both at once); the labels come from which device was loud and can be wrong, "
+    "and a paragraph without one has no known speaker. Answer the "
     "user's questions from the transcript, briefly and directly, in the language "
     "of the question: the user reads the answer while the meeting continues. "
     "When the transcript does not hold the answer, say so in one sentence, then "

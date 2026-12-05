@@ -151,7 +151,6 @@ _SESSION_KEYS = (
 # The Live tab's widgets whose values are kept while they are not drawn (the
 # start form while a session runs, and through the reruns of Start and Stop).
 _LIVE_WIDGET_KEYS = (
-    "live_languages",
     "live_keywords",
     "live_microphone",
     "live_answer_model",
@@ -267,6 +266,9 @@ def render_sidebar(disabled: bool) -> None:
                 ),
             )
         render_title_settings(disabled)
+        if _local_files_allowed():
+            # Offered where the Live tab is.
+            render_live_settings(disabled)
 
 
 def _format_size(size: int) -> str:
@@ -363,11 +365,13 @@ _PREFERENCES: dict[str, tuple[list[str] | None, str]] = {
     "title_model": (TITLE_MODELS, DEFAULT_TITLE_MODEL),
     "source": (list(SOURCES), SOURCE_UPLOAD),
     "recordings_folder": (None, ""),
-    # The Live tab's: stored when a session starts, not when the widget
-    # changes, and before the first one they are what `.env` says (the caller
-    # gives that as the default).
-    "live_languages": (None, ""),
-    "live_delay": (list(LIVE_DELAYS), DEFAULT_LIVE_DELAY),
+    # What every live transcript starts with (Settings, in the sidebar).
+    # Until one is chosen there it is what `.env` says (the caller gives that
+    # as the default). The command line reads the same three
+    # (`live.chosen_settings`).
+    live.PREFERENCE_LANGUAGES: (None, ""),
+    live.PREFERENCE_DELAY: (list(LIVE_DELAYS), DEFAULT_LIVE_DELAY),
+    live.PREFERENCE_WHO: ([live.WHO_ON, live.WHO_OFF], live.WHO_ON),
 }
 
 
@@ -454,6 +458,131 @@ def render_title_settings(disabled: bool) -> None:
         )
     if not resolve_openai_key():
         st.warning("An AI title needs an OpenAI API key.")
+
+
+def _language_codes(typed: str) -> tuple[list[str], list[str]]:
+    """Read what was typed as the languages of a live transcript.
+
+    Capitals, spaces and semicolons are a way of typing, not a mistake.
+
+    Args:
+        typed: Language codes separated by commas.
+
+    Returns:
+        The codes, and those among them the live model does not take.
+    """
+    codes = [code.lower() for code in split_list(typed.replace(";", ","))]
+    return codes, [code for code in codes if code not in LIVE_LANGUAGES]
+
+
+def _live_settings() -> tuple[str, str, bool]:
+    """Return what every live transcript starts with, loading the stored choice.
+
+    Kept across sessions like the AI title's settings. Until something is
+    chosen in the sidebar they are what ``.env`` says, and without that the
+    app's own defaults.
+
+    Returns:
+        The languages as typed (codes separated by commas; empty for any
+        language), the model's delay, and whether each paragraph is marked
+        with who spoke.
+    """
+    settings = get_settings()
+    languages = _preference(
+        live.PREFERENCE_LANGUAGES, ", ".join(split_list(settings.live_languages))
+    )
+    delay = _preference(live.PREFERENCE_DELAY, settings.live_delay)
+    who = _preference(
+        live.PREFERENCE_WHO, live.WHO_ON if settings.live_who else live.WHO_OFF
+    )
+    return languages, delay, who == live.WHO_ON
+
+
+def _save_live_languages() -> None:
+    """Store the languages typed into Settings (a widget callback).
+
+    A code the live model does not take is not stored: the field keeps what
+    was typed and the sidebar says what is wrong with it.
+    """
+    codes, unknown = _language_codes(st.session_state[live.PREFERENCE_LANGUAGES])
+    if unknown:
+        return
+    tidy = ", ".join(codes)
+    st.session_state[live.PREFERENCE_LANGUAGES] = tidy
+    db.set_preference(live.PREFERENCE_LANGUAGES, tidy)
+
+
+def _save_live_who() -> None:
+    """Store whether live transcripts say who spoke (a widget callback)."""
+    value = live.WHO_ON if st.session_state.live_who_box else live.WHO_OFF
+    st.session_state[live.PREFERENCE_WHO] = value
+    db.set_preference(live.PREFERENCE_WHO, value)
+
+
+def render_live_settings(disabled: bool) -> None:
+    """Offer what every live transcript starts with; kept across sessions.
+
+    In Settings, not on the Live tab: they are the same from meeting to
+    meeting (the owner's are in Serbian, English and Macedonian), and somebody
+    else's are changed here once. A session started from the command line
+    takes them too.
+
+    Args:
+        disabled: True while a job runs, so a change cannot stop it.
+    """
+    languages, _, who = _live_settings()
+    st.subheader(":material/graphic_eq: Live transcript")
+    st.text_input(
+        "Languages of the meetings",
+        key=live.PREFERENCE_LANGUAGES,
+        placeholder="any language",
+        on_change=_save_live_languages,
+        disabled=disabled,
+        help=(
+            "Language codes separated by commas, for example `sr, en, mk`. "
+            "Left empty, the model recognises the language itself. Naming the "
+            "languages does not change the price. The model takes: "
+            f"{', '.join(LIVE_LANGUAGES)}."
+        ),
+    )
+    unknown = _language_codes(languages)[1]
+    if unknown:
+        st.error(
+            f"Not a language the live model takes: {', '.join(unknown)}. "
+            "It was not saved."
+        )
+    st.selectbox(
+        "The model's delay",
+        options=list(LIVE_DELAYS),
+        key=live.PREFERENCE_DELAY,
+        on_change=_save_preference,
+        args=(live.PREFERENCE_DELAY,),
+        disabled=disabled,
+        help=(
+            "How long the model waits for more of the sentence before it "
+            "writes a word: with a longer delay the words come later and, by "
+            "OpenAI's description, fewer of them are wrong. Where a paragraph "
+            "ends does not depend on it (that is the pause in the speech), "
+            "nor does the price. `low` is the only level the app has been "
+            "tried with so far."
+        ),
+    )
+    st.session_state.setdefault("live_who_box", who)
+    st.checkbox(
+        "Mark who speaks (Me / Them)",
+        key="live_who_box",
+        on_change=_save_live_who,
+        disabled=disabled,
+        help=(
+            "Each paragraph begins with **Me:** when the microphone was loud "
+            "and the speakers were not, with **Them:** when the speakers "
+            "were, and with **Both:** when the two could not be told apart. "
+            "A paragraph also ends where the other side takes over. No extra "
+            "model and no extra cost; it needs the microphone, and it has "
+            "not been tried on a real call yet."
+        ),
+    )
+    st.caption("A session that is running keeps what it started with.")
 
 
 def make_progress_callback(container: Any) -> ProgressCallback:
@@ -3018,48 +3147,38 @@ def _render_live_start(disabled: bool) -> None:
             "speakers play (a call in any app) and what its microphone hears. "
             "Select the text or copy it whole at any moment."
         )
-        # Their first values through the session state, not `value=`: these
-        # keys are also kept alive by assignment (render_live_tab), and a
-        # widget given both draws a warning about it. The languages and the
-        # delay are those of the session started last from this page (the
-        # first real session ran with no language given, and part of it came
-        # out in other scripts); before the first one, `.env`'s.
-        _preference("live_languages", settings.live_languages)
-        _preference("live_delay", settings.live_delay)
+        # What is the same from meeting to meeting is in Settings, in the
+        # sidebar (the languages, the model's delay, who speaks); here is
+        # what belongs to one meeting. Their first values go through the
+        # session state, not `value=`: these keys are also kept alive by
+        # assignment (render_live_tab), and a widget given both draws a
+        # warning about it.
+        languages, delay, who = _live_settings()
+        codes, unknown = _language_codes(languages)
         st.session_state.setdefault("live_keywords", settings.live_keywords)
         st.session_state.setdefault("live_microphone", True)
-        left, right = st.columns(2)
-        languages = left.text_input(
-            "Languages spoken",
-            key="live_languages",
-            placeholder="sr, en",
-            help="Language codes separated by commas, for example `sr, en`. "
-            "Left empty, the model recognises the language itself.",
-            disabled=disabled,
-        )
-        keywords = right.text_input(
+        left, right = st.columns(2, vertical_alignment="bottom")
+        keywords = left.text_input(
             "Names and terms to recognise",
             key="live_keywords",
             placeholder="Smart Scan, Teams",
             help="Separated by commas: people, products, client names.",
             disabled=disabled,
         )
-        left, right = st.columns(2, vertical_alignment="bottom")
-        delay = left.selectbox(
-            "The model's delay",
-            options=list(LIVE_DELAYS),
-            key="live_delay",
-            help="How long the model waits for more of the sentence before it "
-            "writes a word: with a longer delay the words come later and, by "
-            "OpenAI's description, fewer of them are wrong. Where a paragraph "
-            "ends does not depend on it (that is the pause in the speech). "
-            "`low` is the only level the app has been tried with so far.",
-            disabled=disabled,
-        )
         microphone = right.checkbox(
             "Also listen to the microphone (your own voice)",
             key="live_microphone",
             disabled=disabled,
+        )
+        if who and microphone:
+            marked = "who speaks is marked (Me / Them)"
+        elif who:
+            marked = "who speaks is not marked without the microphone"
+        else:
+            marked = "who speaks is not marked"
+        st.caption(
+            f"Languages: {', '.join(codes) or 'any'} · the model's delay: {delay} · "
+            f"{marked}. To change these, open **Settings** in the sidebar."
         )
         hourly = usage.format_usd(LIVE_PRICE_PER_MINUTE * 60, estimated=True)
         st.caption(
@@ -3081,23 +3200,20 @@ def _render_live_start(disabled: bool) -> None:
         )
     if not started:
         return
-    codes = [code.lower() for code in split_list(languages.replace(";", ","))]
-    unknown = [code for code in codes if code not in LIVE_LANGUAGES]
     if unknown:
         st.error(
-            f"The live model does not take {', '.join(unknown)}. It takes: "
-            f"{', '.join(LIVE_LANGUAGES)}."
+            f"The live model does not take {', '.join(unknown)}: correct "
+            "**Languages of the meetings** in Settings, in the sidebar. It "
+            f"takes: {', '.join(LIVE_LANGUAGES)}."
         )
         return
     with st.spinner("Starting to listen…"):
         problem = live.start_process(
-            key, tuple(codes), tuple(split_list(keywords)), microphone, delay
+            key, tuple(codes), tuple(split_list(keywords)), microphone, delay, who
         )
     if problem:
         st.error(problem)
         return
-    db.set_preference("live_languages", ", ".join(codes))
-    db.set_preference("live_delay", delay)
     st.rerun()
 
 

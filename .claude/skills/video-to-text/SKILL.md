@@ -107,28 +107,37 @@ finished stretch of speech to a text file, a second or two after it was said. It
 `live` extra (README, "Live transcript"), Windows, and the key in `.env`.
 
 1. **Start it when the user asks**, in the background, because it runs until it is stopped:
-   `live --language sr --language en 2><a file for standard error>` (the languages the user
-   names; none lets the model recognise them; with `LIVE_LANGUAGES` in `.env` no option is
-   needed, and `--any-language` leaves that setting out for one session). `--keyword "<name>"`, repeated, for names and terms of the meeting if the user
+   `live 2><a file for standard error>`. Without options it takes the languages, the
+   model's delay and the labels for who speaks that the user set in Settings on the page
+   (kept in the app's database), else `.env`, else the app's own: `sr, en, mk`, `low`, on.
+   Give `--language <code>` (repeated) only for a meeting in other languages, and
+   `--any-language` to let the model recognise the language for one session; `--no-who`
+   leaves the labels out. `--keyword "<name>"`, repeated, for names and terms of the meeting if the user
    gave any. Tell the user in one sentence that it is listening, where the text goes
    (`live --status` → `session.transcript`), that it costs about $1 per hour of speech and
    nothing in silence, and that the other side should be told.
 2. **While it runs**, `live --status` answers `running` with `session`: `state` (`starting`
    for the first seconds, while it connects: no text yet), `transcript` (the file), `last`
    (the last paragraph written), `tail` (the words of the stretch still being spoken),
-   `languages` and `delay` (what it was started with), `seconds_sent` and `cost_usd`. `connected: false` means the connection to OpenAI is away
+   `languages`, `delay` and `who` (what it was started with), `seconds_sent` and `cost_usd`. `connected: false` means the connection to OpenAI is away
    and being opened again: tell the user, because what is said meanwhile is not
    transcribed. A `⚠️` line in the file marks speech that is missing there (a lost
    connection, a stretch that got no text): say so when an answer may depend on it. To answer "what did they just say" or "what do I
    answer to that", read the transcript file: it is plain text, paragraphs parted by a blank line, each
    with the time it began, and the newest is at the end (a stretch ends after a second
    of quiet; a remark of one or two words within four seconds of its neighbour is added
-   to that paragraph instead of standing alone, so the last paragraph can still grow). Answer from it and from what
-   you know of the user's project; the speakers are not labelled, so say "they" only when
-   the content shows who spoke. Read the file again for every question: it grows.
+   to that paragraph instead of standing alone, so the last paragraph can still grow). After its
+   time a paragraph may say who spoke: `Me:` is the user (only the microphone was loud),
+   `Them:` everybody else in the call (the speakers were loud; they are not told apart),
+   `Both:` the two in turns too quick to separate; a paragraph also ends where the other
+   side takes over. The labels come from loudness alone and can be wrong (with
+   loudspeakers the microphone hears the others too), and there are none without the
+   microphone, from a recording, or when they are switched off: then say "they" only when
+   the content shows who spoke. Answer from the file and from what you know of the user's
+   project. Read the file again for every question: it grows.
 3. **Stop it when the user says so** (or the meeting is over): `live --stop`, then wait for
    the background command to end and read its JSON: `stopped`, the `transcript` file,
-   `languages`, `delay`, `seconds_sent`, `cost_usd` (an estimate) and the `row_id` of its
+   `languages`, `delay`, `who`, `seconds_sent`, `cost_usd` (an estimate) and the `row_id` of its
    History entry. Report
    those. `transcript` is null when nothing was said.
 4. The live text is a draft. If the meeting was also recorded, offer the usual

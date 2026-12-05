@@ -49,7 +49,7 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 | `app.py` | **UI only** — render functions, tabs, sidebar, the two-step run (request → locked page → job), several uploads as a queue of such jobs, one after another. No ffmpeg/IO logic inline; the run itself is `runs.run`. |
 | `runs.py` | **One run, from a prepared recording to a saved history row** — on-screen context, the engine, the AI title, the cost, the row, then the discard of the saved parts — shared by the page and the command line; its results are left in a sink, one at a time (§3 Command line). Also the pre-run cost estimate and where a transcript goes beside its recording. Streamlit-free |
 | `cli.py` | **The command line** (`transcribe`, `estimate`, `latest`, `pending`, `history`, `rename`, `live`): arguments in, one JSON object out, progress on stderr; it checks what was asked and calls `runs.run` (or `live.run`) |
-| `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()`, starting a session as its own process for the page, and its History row (§3 Live transcript) |
+| `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness, and whose each turn is: the microphone's or the speakers'), what a session starts with (`chosen_settings`: the page's Settings, `.env`, the app's own), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()`, starting a session as its own process for the page, and its History row (§3 Live transcript) |
 | `ask.py` | One chat request that answers a question from a transcript as it stands (the Live tab's question box); returns the text and a usage record. Streamlit-free |
 | `config.py` | **Pydantic Settings + every constant** (single source of truth): formats, models, paths, limits |
 | `audio.py` | ffmpeg helpers: `save_uploaded_file`, `to_wav` (mono 16 kHz), `to_preview` (small MP3 for the player) — UI-agnostic |
@@ -112,13 +112,17 @@ The live transcript is a second, separate flow (`cli.py live`, or Start on the L
 which starts that same command as a process of its own):
 ```
 speakers (WASAPI loopback) + microphone, mixed    OR   a recording through ffmpeg -re
-       → mono 16-bit PCM at 24 kHz, in 200 ms pieces
+       → mono 16-bit PCM at 24 kHz, in 200 ms pieces (the mix still says what each of
+          the two devices gave)
        → pause detector: loud frames open a turn (with 400 ms from before it), quiet is
-          held back; 1 s of quiet (0.3 s after 15 s; 30 s at most) ends the turn
+          held back; 1 s of quiet (0.3 s after 15 s; 30 s at most) ends the turn, and so
+          does the other side alone for 0.3 s; each turn is the microphone's ("me"), the
+          speakers' ("them") or both
        → one WebSocket to OpenAI (gpt-live-transcribe): input_audio_buffer.append …
           commit per turn; words come back as deltas, the turn's text after the commit
-       → data/live/live <date> <time>.txt: one "(M:SS) text" paragraph per turn, in the
-          order spoken, appended as it becomes final
+       → data/live/live <date> <time>.txt: one "(M:SS) Me: text" paragraph per turn
+          (the label only when the side is known), in the order spoken, appended as it
+          becomes final
        → temp/live/status.json once a second (minutes sent, cost, last paragraph, the
           unfinished words); session.lock held while it runs; a `stop` file ends it
        → at the end: a History row (model gpt-live-transcribe, cost as an estimate)
@@ -1155,8 +1159,40 @@ log of that night). What follows is why it is the way it is.
   while both are silent, silence passes for the time on the clock; what was delivered
   while the session was busy comes in one piece, with no silence made up for it (that
   silence used to push every later paragraph's time ahead for good). Only the front pair
-  of a surround output is used. **The transcript therefore does not say who spoke.**
-  "Me" and "them" would be two sessions and twice the price; not built.
+  of a surround output is used. The mix still carries what each device gave to it
+  (`live.Sound`), which is all "who speaks" needs (next point): two sessions, one per
+  device, would have been twice the price.
+- **Who speaks is told from which device was loud, with no model** (2026-12-05 late
+  evening; the owner: the microphone and the speakers are separate devices, so "me" and
+  "them" could be had without another model). `live.PauseDetector` gets, with each frame
+  of the mix, the speakers' and the microphone's own share of it. **A frame is the
+  others' when the speakers are loud, and the owner's when only the microphone is**: the
+  speakers decide first, because without a headset the microphone hears the call too. A
+  turn is labelled with a side when at least three quarters of its voiced frames are
+  that side's (`LIVE_WHO_SHARE`), else `Both`; its paragraph begins `(0:12) Me: …`,
+  `Them: …` or `Both: …` (`LIVE_WHO_LABELS`), and a turn with no side known has no
+  label. **A turn also ends where the other side takes over**, pause or no pause: after
+  0.3 s of the other side alone (`LIVE_WHO_SWITCH_MS`) the open turn is committed where
+  its own speech ended and the answer begins the next one. Those frames are held back
+  for that long, so the first word of an answer is not sent as the end of the question;
+  a shorter sound from the other side (a cough, a key) goes on in the turn as it was.
+  Without this cut the labels would be of little use: a question and an answer that
+  follows within a second were one turn. **A short turn is joined only to a paragraph of
+  its own side**: by the rule of the point above, a "Yes." after a question had been put
+  into the mouth of whoever asked. The question box's model is told what the labels
+  mean and that they can be wrong (`ask.py`). It costs nothing: the same sound goes to
+  the same one session. *What it cannot do:* tell the others apart from each other
+  ("Them" is everybody in the call), or name anybody with the microphone off or from a
+  recording. *Not chosen:* two sessions (one per device, twice the price, and the same
+  speech twice when the microphone hears the speakers); an engine with speaker labels
+  (Soniox, §5 P5), which would also tell the others apart. *Off switch:* **Mark who
+  speaks** in Settings, `LIVE_WHO=false`, `--no-who`; then nothing of this runs and a
+  turn ends only at a pause, as before. *What is not known:* everything about real
+  sound. The rule has run on made-up tones in tests only. With loudspeakers, how far
+  the microphone's echo lags the loopback is not measured: an echo that outlasts the
+  speakers' own sound by 0.3 s would be taken for the owner answering and would leave a
+  stray `Me:` paragraph that repeats the others' last word. That is the first thing to
+  look at in a real call (§5), and the number to raise if it happens.
 - **A session is a process of its own, seen through three files** in `temp/live/`:
   `session.lock`, held and locked while it runs (the operating system drops the lock
   however the process ends: the same reasoning as the run markers, whose `try_lock` in
@@ -1232,21 +1268,38 @@ log of that night). What follows is why it is the way it is.
   answer model keep their values through Start and Stop: their keys are assigned to
   themselves at the top of the tab, because a widget that is not drawn in a run loses
   its state and the tab draws either the form or the session (their first values come
-  through the session state for the same reason, not through `value=`). **The tab
-  remembers the languages and the delay of the session it started last** (2026-12-05;
-  the `preferences` table, as the AI title's choices are kept): the first real session
-  ran with the languages field empty, and its first three paragraphs and two later ones
-  came out partly in Cyrillic and Devanagari, in a call held in English. They are stored
-  when a session has started, not when a field changes, so a mistyped code that Start
-  refused is not kept; an emptied field is kept as empty (any language); before the
-  first start they are `.env`'s. The command line does not read them: there
-  `LIVE_LANGUAGES` and `LIVE_DELAY` stay the defaults. Names and terms are not
-  remembered: they belong to one meeting, and the other client's names should not be
-  sent along with the next call. **The model's delay is a choice on the tab** (the five
-  levels by OpenAI's names; `low` as before): the owner wants to try a higher one on a
-  real call. Its help says what it does and does not do, and that only `low` has been
-  run here. The status file and the command's answer now say which `delay` a session
-  had, so two sessions can be told apart afterwards.
+  through the session state for the same reason, not through `value=`).
+- **What is the same from meeting to meeting is in Settings, in the sidebar: the
+  languages, the model's delay, and whether who speaks is marked** (2026-12-05 late
+  evening, the owner's word: the default is Serbian, English and Macedonian for every
+  meeting, and it must be a setting, so that he can change it and somebody else can put
+  in their own). It replaces what was built two hours earlier, "the tab remembers the
+  languages and the delay of the session it started last": with that, one call in
+  another language changed what the next one started with. The three are kept in the
+  `preferences` table, as the AI title's choices are, and stored when the field
+  changes; the tab shows them in one line and says where they are changed, and keeps
+  only what belongs to one meeting (names and terms, the microphone). **The default
+  languages are `sr, en, mk`** (`DEFAULT_LIVE_LANGUAGES`): the first real session ran
+  with no language named, and five of its paragraphs came out partly in Cyrillic and
+  Devanagari, in a call held in English. Whether naming three languages hears Serbian
+  worse than naming one is not known (Macedonian is written in Cyrillic; nobody has
+  compared). An emptied field is kept as empty and means any language; a code the model
+  does not take is not stored, and the sidebar says so. **The order is Settings, then
+  `.env`, then the app's own** (`live.chosen_settings`), **and the command line follows
+  it too**: a session the Claude skill starts must expect the same languages as one
+  started from the page. (The earlier point "the command line does not read them" held
+  while they were "what the page used last"; a setting is not that.) `.env` says "any
+  language" with `LIVE_LANGUAGES=any`, because an empty line there means "not set" and
+  would now give the three. Names and terms are not kept: they belong to one meeting,
+  and the other client's names should not be sent along with the next call. **The
+  model's delay** has its five levels by OpenAI's names, `low` as before: the owner
+  wants to try a higher one on a real call; its help says what it does and does not do,
+  and that only `low` has been run here. The status file and the command's answer say
+  which `delay` and `who` a session had. *Not built, the owner asked:* recognising the
+  language in the first minute and sending only that one from then on. It would save
+  nothing (the price is per minute of sound sent, whatever languages are named, and a
+  live session reports no tokens), and his meetings move between the three within one
+  call, which a language fixed at the start would get wrong.
 - **Questions go to a chat model with the whole transcript, each time** (`ask.py`,
   `gpt-5.4-mini` by default): the transcript grows between questions, and an hour of
   speech is about 15,000 tokens, about a cent. Nothing is sent until a question is asked,
@@ -1837,8 +1890,11 @@ log of that night). What follows is why it is the way it is.
   synthetic speech, reviewed by two independent readers on 2026-12-05 and their findings
   fixed; first used on a real call that evening (4:35, "works OK"; what it showed is in
   §5, "The first real use"). "Copy all" over the text since then; a pause of one
-  second, a word or two joined to its neighbouring paragraph, the languages and the
-  delay of the last start remembered, the delay chosen on the tab (§3 Live transcript)
+  second, a word or two joined to its neighbouring paragraph; the languages (`sr, en,
+  mk` unless set), the model's delay and the labels for who speaks in Settings in the
+  sidebar, read by the command line too; each paragraph marked `Me:` or `Them:` from
+  which device was loud, and ended where the other side takes over (§3 Live transcript;
+  the labels have not run on a real call yet)
 - Upload **video** (16 formats) and **audio** (11 formats, incl. AMR); video audio is extracted automatically
 - **Or pick a recording from a folder on this computer** — read in place, no upload, no
   copy; for large files that an upload cannot hold in memory *(2026-09-29)*; found with
@@ -2051,12 +2107,20 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       question about `LIVE_PAUSE_MS`. Nothing was lost to a failure (no `⚠️` line).
       Still not seen: Serbian, the cost against OpenAI's page, both sides at once.
       **Changed the same evening, for the next session to show** (§3 Live transcript):
-      the pause is 1 s, a turn of one or two words joins its neighbouring paragraph, the
-      tab remembers the languages and the delay of the last start and offers the delay.
+      the pause is 1 s, a turn of one or two words joins its neighbouring paragraph;
+      then, later that evening, the languages (`sr, en, mk`), the model's delay and the
+      labels went into Settings in the sidebar, and each paragraph says `Me:` or `Them:`.
       To look at in the next real session: are there still paragraphs of a word or two,
-      is anything joined that should have stood apart, and, with `medium` chosen once,
-      is the text visibly later and are fewer words wrong.
-      1. Put `LIVE_LANGUAGES=sr,en` into `.env` (or type it on the tab each time).
+      is anything joined that should have stood apart, and, with `medium` chosen once
+      in Settings, is the text visibly later and are fewer words wrong. **And the
+      labels, which have never heard real sound:** is `Me:` the owner and `Them:` the
+      others; does a paragraph end where the other side starts; with loudspeakers
+      instead of a headset, are there stray `Me:` paragraphs that repeat the others'
+      last word (the microphone's echo outlasting the speakers' sound; then raise
+      `LIVE_WHO_SWITCH_MS`, or switch **Mark who speaks** off); is a sentence cut in
+      two where somebody coughed or a notification played; does naming `mk` beside
+      `sr` change how Serbian comes out.
+      1. Nothing to set for the languages: `sr, en, mk` unless Settings say otherwise.
       2. With something playing (a video with speech) press **Start** on the Live tab:
          does the text follow what the speakers play? Then speak: does the microphone's
          side arrive too? **This is the one path that was never run with real sound.**
@@ -2360,8 +2424,9 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 - [ ] **Live transcript, what was left out on purpose** (2026-12-04; research §11 to §13):
       a second engine behind the same capture (Soniox: $0.12 an hour, Serbian and
       Macedonian listed, speaker labels) and the comparison of engines on the owner's own
-      speech, which the 2027-02-26 migration (P1) needs anyway; "me" and "them" as
-      separate lines (two sessions, twice the price, or an engine with speaker labels);
+      speech, which the 2027-02-26 migration (P1) needs anyway; telling the others in
+      the call apart from each other (an engine with speaker labels; "me" and "them" are
+      told from the two devices since 2026-12-05, §3);
       a small always-on-top window that leaves the screen capture (measured possible from
       Python); a summary and a follow-up email after the call; a glossary per project;
       a live engine on this laptop's NVIDIA card for meetings that must not leave it;
@@ -2425,15 +2490,79 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 
 ## 6. Journal
 
-### 2026-12-05 (part 4) — The live transcript committed
+### 2026-12-05 (part 4) — Committed; the live settings in the sidebar; who speaks
 
-*Personal laptop, from 20:07.*
+*Personal laptop, 20:07 to 20:34.*
 
 - **Committed on the owner's word** ("commit what is there now", 20:07), not pushed, in
   three commits over `d9a2202`: the 2026-11-25 notes of this file on their own (they had
-  waited in the working tree since that day), the live transcript as one `feat(live)`
-  (code, tests, README, the skill, this file, the spec), and the research document.
-  Before them: ruff clean and 656 tests without ffmpeg (20:08).
+  waited in the working tree since that day; `0d15f3e`), the live transcript as one
+  `feat(live)` (code, tests, README, the skill, this file, the spec; `3950b3c`), and the
+  research document (`4b3e44b`). Before them: ruff clean and 656 tests without ffmpeg
+  (20:08). What follows in this entry was committed as a fourth one and all four were
+  pushed, on the owner's "yes, commit and push" (20:38; last bullet).
+- **The owner's order, the same message:** a default for the languages in the app's
+  settings, Serbian, English and Macedonian for every meeting, changeable there by him
+  or by somebody else; his question whether the delay should go there too (answered yes
+  and done with it, since it is the same place and the same mechanism; one line to take
+  out if he disagrees); and "do this too": who speaks, "me" or "them", from the two
+  devices, without another model.
+- **Settings.** The sidebar's Settings have a "Live transcript" section: the languages
+  of the meetings (`sr, en, mk` until set), the model's delay, **Mark who speaks**. Kept
+  in the `preferences` table when changed; the tab shows them in one line and keeps only
+  names and terms and the microphone. "The tab remembers the last start", built two
+  hours earlier, is gone. The command line reads the same three now
+  (`live.chosen_settings`: Settings, then `.env`, then the app's own), which reverses
+  part 3's "the command line does not read them". `LIVE_LANGUAGES=any` in `.env` for no
+  language named; `LIVE_WHO`; `--who` / `--no-who`; `who` in the status and the answer.
+  The real database held no `live_*` preference (read read-only at 20:33), so the
+  owner's page starts with `sr, en, mk`, `low` and the labels on. Reasons: §3 Live
+  transcript, "What is the same from meeting to meeting…".
+- **Who speaks.** `Me:`, `Them:` or `Both:` after a paragraph's time, from which device
+  was loud in the turn; a turn ends where the other side takes over for 0.3 s; a short
+  turn joins only a paragraph of its own side; the question box's model is told what the
+  labels mean. No model, no second session, no cost. Rule, numbers and what it cannot
+  do: §3 Live transcript, "Who speaks is told from which device was loud…".
+- **His three questions, answered in the chat.** Does naming the language cost less: no,
+  the price is $0.017 per minute of sound sent whatever is named, and a live session
+  reports no tokens (spec, "Facts verified"); on the one synthetic clip tried on
+  2026-12-04, naming the languages changed nothing in the text either. Should the app
+  recognise the language at the start and send only that one: recommended against and
+  not built (nothing to save; his meetings move between the three). Should the delay be
+  `medium` when speed does not matter: recommended to try it on the next real call, in
+  Settings, and keep it only if the text is visibly better; `low` stays the default
+  because nothing has been measured, and a paragraph becomes final at the pause either
+  way. Whether Claude can read the text while a session runs: yes, the transcript is a
+  plain file that grows, and the skill reads it on request (`live --status` names it).
+- **Checked.** Built and tried in a scratch copy first (no `.env`, no data), then eleven
+  files brought over at once; nothing listened on 8501, so the owner's app was not
+  running. 677 tests pass here with ffmpeg and without (20:33), ruff clean. 54 bugs put
+  back one at a time in the copy, 54 caught (`mutate_who.py`, kept in the workspace's
+  `research_notes/Live review 2026-12-05/`). The page seen in a browser on the copy,
+  without a key: the section in the sidebar, an unknown code refused under the field
+  and not saved, `SR; en` tidied to `sr, en`, the box unticked and the tab's line
+  following at once, no error. The capture run on this laptop's own devices for eight
+  seconds, nothing sent or kept (`who_stats.py`, same folder): every piece came with
+  both devices' shares, and in a silent room no frame was taken for anybody (the
+  microphone's loudest RMS was 8, the bar is 200).
+- **Not checked, and it matters:** no label has been made from real speech. Not with a
+  headset, not with loudspeakers, not in a call: the rule has run on made-up tones. No
+  session has run with any of this evening's changes, and no request to OpenAI was made
+  (none was asked for). What to look at first is in §5, "The first real use".
+- **Where it stands at 20:39, for whoever picks this up** (the owner asked for
+  everything to be written down before the conversation is compacted). The settings
+  and "who speaks" are committed as `feat(live): mark who speaks and keep the live
+  settings in the sidebar` and `main` is pushed with the three commits before it;
+  before the push ruff was clean and 677 tests passed without ffmpeg (20:38). The
+  working tree is clean after it. Nothing is running: no live session, no scratch copy
+  (removed), no extra entry in the workspace's `.claude/launch.json`; nothing listened
+  on 8501 at 20:30, so the owner's app shows the new Settings when he next starts it.
+  **Open, in this order:** (1) the next real call, with what to look at in §5 "The
+  first real use": the labels first (never heard real speech; loudspeakers may give
+  stray `Me:` paragraphs), then the paragraphs, then `medium` against `low`; (2) the
+  next steps he was offered and has not chosen: a button for the last N minutes, a
+  summary at Stop, the accurate transcript of the recording tied to the same History
+  row, Soniox if Serbian proves weak or the others must be told apart.
 
 ### 2026-12-05 (part 3) — A pause of one second, short turns joined, the tab remembers
 

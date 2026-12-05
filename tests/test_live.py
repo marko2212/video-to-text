@@ -9,6 +9,7 @@ import threading
 import pytest
 
 import config
+import db
 import live
 from exceptions import LiveError, OpenAIAccountError
 
@@ -624,11 +625,15 @@ def test_serbian_cyrillic_is_written_in_latin_when_the_setting_says_so(tmp_path)
 
 
 def _spoken(
-    transcript: live.LiveTranscript, began: float, ended: float, text: str
+    transcript: live.LiveTranscript,
+    began: float,
+    ended: float,
+    text: str,
+    side: str = "",
 ) -> None:
-    """One whole turn: its speech from ``began`` to ``ended``, and its text."""
+    """One whole turn: its speech from ``began`` to ``ended``, its side, its text."""
     transcript.turn_started(began)
-    transcript.turn_ended(ended)
+    transcript.turn_ended(ended, side)
     transcript.handle(_committed(f"at {began}"))
     transcript.handle(_completed(f"at {began}", text))
 
@@ -771,6 +776,341 @@ def test_joined_words_the_file_would_not_take_are_written_in_their_place(tmp_pat
     assert file.read_text("utf-8") == (
         "(0:01) This is kept in mind. Okay.\n\n(0:20) And this as well."
     )
+
+
+# --- who speaks --------------------------------------------------------------
+
+
+def heard(them: bytes = b"", me: bytes = b"") -> live.Sound:
+    """Sound of the two devices: what the speakers played, what the microphone heard."""
+    length = max(len(them), len(me))
+    them, me = them.ljust(length, b"\0"), me.ljust(length, b"\0")
+    sound = live.Sound(live.mix(them, me))
+    sound.sides = (them, me)
+    return sound
+
+
+def fed(detector: live.PauseDetector, *sounds: bytes) -> list[live.Step]:
+    """Feed the pieces one by one (joined with ``+`` they would forget their sides).
+
+    Neighbouring pieces of sound to send are joined, as within one piece.
+    """
+    steps: list[live.Step] = []
+    for sound in sounds:
+        for step in detector.feed(sound):
+            if step.kind == "audio" and steps and steps[-1].kind == "audio":
+                steps[-1] = live.Step("audio", audio=steps[-1].audio + step.audio)
+            else:
+                steps.append(step)
+    return steps
+
+
+def audio_of(steps: list[live.Step]) -> bytes:
+    return b"".join(step.audio for step in steps if step.kind == "audio")
+
+
+def who(steps: list[live.Step]) -> list[str]:
+    return [step.who for step in steps if step.kind == "commit"]
+
+
+def test_who_spoke_is_told_from_which_device_was_loud():
+    detector = live.PauseDetector()
+
+    steps = fed(
+        detector,
+        heard(them=tone(2)),
+        heard(them=quiet(1.5)),
+        heard(me=tone(2)),
+        heard(me=quiet(1.5)),
+    )
+
+    assert kinds(steps) == ["start", "audio", "commit", "start", "audio", "commit"]
+    assert who(steps) == [config.LIVE_WHO_THEM, config.LIVE_WHO_ME]
+
+
+def test_the_speakers_decide_when_the_microphone_hears_them_too():
+    """Without a headset the microphone hears the call as well as the owner."""
+    detector = live.PauseDetector()
+
+    steps = fed(detector, heard(them=tone(2), me=tone(2, 0.3)), heard(me=quiet(1.5)))
+
+    assert who(steps) == [config.LIVE_WHO_THEM]
+
+
+def test_the_turn_ends_where_the_other_side_takes_over_without_a_pause():
+    """An answer right after the question was one paragraph with it."""
+    detector = live.PauseDetector()
+    # A second each: a longer tone without a breath would become the room.
+    question, answer = tone(1, 0.5), tone(1, 0.4)
+
+    steps = fed(detector, heard(them=question), heard(me=answer), heard(me=quiet(1.5)))
+
+    assert kinds(steps) == ["start", "audio", "commit", "start", "audio", "commit"]
+    assert who(steps) == [config.LIVE_WHO_THEM, config.LIVE_WHO_ME]
+    # The question's turn holds the question and not the first word of the
+    # answer: those frames were held back until it was clear whose they are.
+    assert audio_of(steps[:3]) == question
+    assert audio_of(steps[3:]) == answer + quiet(config.LIVE_PAUSE_MS / 1000)
+    # It ended where its own speech did; the answer begins there.
+    assert (steps[2].at, steps[3].at, steps[5].at) == (1.0, 1.0, 2.0)
+    assert detector.sent_ms == 2000 + config.LIVE_PAUSE_MS
+
+
+def test_the_others_take_over_also_while_the_microphone_still_hears_something():
+    detector = live.PauseDetector()
+
+    steps = fed(
+        detector,
+        heard(me=tone(1)),
+        heard(them=tone(2), me=tone(2, 0.3)),
+        heard(me=quiet(1.5)),
+    )
+
+    assert who(steps) == [config.LIVE_WHO_ME, config.LIVE_WHO_THEM]
+    assert (steps[2].at, steps[3].at) == (1.0, 1.0)
+
+
+def test_a_short_sound_from_the_other_side_does_not_end_the_turn():
+    """A cough or a key pressed while the others speak is not an answer."""
+    detector = live.PauseDetector()
+    short = config.LIVE_WHO_SWITCH_MS / 1000 - 0.1
+    pieces = [tone(1), tone(short, 0.4), tone(1)]
+
+    steps = fed(
+        detector,
+        heard(them=pieces[0]),
+        heard(me=pieces[1]),
+        heard(them=pieces[2]),
+        heard(me=quiet(1.5)),
+    )
+
+    assert kinds(steps) == ["start", "audio", "commit"]
+    assert who(steps) == [config.LIVE_WHO_THEM]
+    # What was held back went on in its place, nothing lost and nothing moved.
+    assert audio_of(steps) == b"".join(pieces) + quiet(config.LIVE_PAUSE_MS / 1000)
+
+
+def test_a_turn_of_both_sides_in_short_turns_says_both():
+    detector = live.PauseDetector()
+    piece = config.LIVE_WHO_SWITCH_MS / 1000 - 0.1
+
+    steps = fed(
+        detector,
+        *[heard(me=tone(piece)), heard(them=tone(piece))] * 4,
+        heard(me=quiet(1.5)),
+    )
+
+    assert who(steps) == [config.LIVE_WHO_BOTH]
+
+
+def test_a_few_frames_of_the_other_side_do_not_change_whose_turn_it_was():
+    detector = live.PauseDetector()
+
+    steps = fed(
+        detector,
+        heard(them=tone(2)),
+        heard(me=tone(0.2)),
+        heard(them=tone(1)),
+        heard(me=quiet(1.5)),
+    )
+
+    # 200 ms of 3.2 s: under the share that would make it "both".
+    assert who(steps) == [config.LIVE_WHO_THEM]
+
+
+def test_a_click_before_the_other_side_speaks_is_dropped_not_named():
+    detector = live.PauseDetector()
+
+    steps = fed(
+        detector, heard(me=tone(0.2)), heard(them=tone(2)), heard(me=quiet(1.5))
+    )
+
+    assert kinds(steps) == ["start", "audio", "drop", "start", "audio", "commit"]
+    assert who(steps) == [config.LIVE_WHO_THEM]
+
+
+def test_what_was_held_back_is_sent_when_the_sound_ends():
+    detector = live.PauseDetector()
+
+    steps = fed(detector, heard(them=tone(1)), heard(me=tone(0.2)))
+    steps += detector.flush()
+
+    assert kinds(steps) == ["start", "audio", "audio", "commit"]
+    assert audio_ms(steps) == 1200
+    assert steps[-1].at == 1.2
+
+
+def test_what_was_held_back_is_forgotten_with_a_session_that_is_gone():
+    detector = live.PauseDetector()
+    fed(detector, heard(them=tone(1)), heard(me=tone(0.2)))
+
+    detector.abandon()
+    steps = fed(detector, heard(them=quiet(0.5)), heard(them=tone(1)))
+    steps += detector.flush()
+
+    # A new turn from the new speech only: nothing of the old one is sent late.
+    assert kinds(steps) == ["start", "audio", "commit"]
+    assert audio_ms(steps) == config.LIVE_PREROLL_MS + 1000
+
+    fed(detector, heard(them=tone(1)), heard(me=tone(0.2)))
+    detector.skip(heard(me=tone(0.3)))
+    assert detector.flush()[0].kind == "commit"
+
+
+def test_sound_of_one_device_names_nobody_and_ends_only_at_a_pause():
+    steps = live.PauseDetector().feed(tone(2) + quiet(1.5))
+
+    assert who(steps) == [""]
+
+    # Told not to tell them apart, it does not, whatever the sound says.
+    off = live.PauseDetector(who=False)
+    steps = fed(off, heard(them=tone(2)), heard(me=tone(2)), heard(me=quiet(1.5)))
+
+    assert kinds(steps) == ["start", "audio", "commit"]
+    assert who(steps) == [""]
+
+
+def test_sound_that_was_skipped_does_not_lend_its_side_to_what_follows():
+    """While the connection is away: the next turn must not be judged by old sound."""
+    detector = live.PauseDetector()
+
+    detector.skip(heard(me=tone(1)))
+    steps = fed(detector, heard(them=tone(1)), heard(them=quiet(1.5)))
+
+    assert who(steps) == [config.LIVE_WHO_THEM]
+    assert steps[0].at == 1.0
+
+
+def test_sides_cut_into_small_pieces_give_the_same_turns():
+    pieces = [heard(them=tone(2)), heard(me=tone(2)), heard(me=quiet(1.5))]
+    whole = fed(live.PauseDetector(), *pieces)
+    small = []
+    detector = live.PauseDetector()
+    step = 3_000  # not a whole frame
+    for piece in pieces:
+        for offset in range(0, len(piece), step):
+            small += detector.feed(
+                heard(
+                    them=piece.sides[0][offset : offset + step],
+                    me=piece.sides[1][offset : offset + step],
+                )
+            )
+
+    assert [(s.kind, s.at, s.who) for s in small if s.kind != "audio"] == [
+        (s.kind, s.at, s.who) for s in whole if s.kind != "audio"
+    ]
+    assert audio_of(small) == audio_of(whole)
+
+
+def test_the_mix_still_says_what_each_device_gave():
+    aligner = live._Aligner(2, now=0.0)
+
+    aligner.add(0, steady(1000, 200), 0.2)
+    aligner.add(1, steady(10, 200), 0.2)
+    out = aligner.take(0.2)
+
+    assert set(samples(out)) == {1010}
+    assert out.sides == (steady(1000, 200), steady(10, 200))
+
+    # Nothing plays: the speakers' share of what the microphone heard is silence.
+    aligner.add(1, steady(10, 200), 1.0)
+    alone = aligner.take(1.0)
+
+    assert alone.sides == (bytes(len(alone)), steady(10, 200))
+
+
+def test_a_paragraph_says_who_spoke_and_an_answer_is_not_joined_to_the_question(
+    tmp_path,
+):
+    """Joined by the rule for short turns, "Yes." read as said by whoever asked."""
+    heard_lines = []
+    transcript = live.LiveTranscript(tmp_path / "t.txt", heard_lines.append)
+
+    _spoken(transcript, 10.0, 14.0, "Can you do ten percent off?", config.LIVE_WHO_THEM)
+    _spoken(transcript, 14.3, 14.8, "Yes.", config.LIVE_WHO_ME)
+    _spoken(transcript, 15.5, 16.0, "Of course.", config.LIVE_WHO_ME)
+    _spoken(transcript, 17.0, 19.0, "Great, thank you all.", config.LIVE_WHO_BOTH)
+    _spoken(transcript, 30.0, 33.0, "Somebody said this.")
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:10) Them: Can you do ten percent off?\n\n"
+        "(0:14) Me: Yes. Of course.\n\n"
+        "(0:17) Both: Great, thank you all.\n\n"
+        "(0:30) Somebody said this."
+    )
+    # Whoever listens hears each turn with its time and its side.
+    assert heard_lines[1:3] == ["(0:14) Me: Yes.", "(0:15) Me: Of course."]
+    assert transcript.paragraphs == 4
+
+
+def test_a_text_that_comes_late_still_says_who_spoke(tmp_path, monkeypatch):
+    transcript = live.LiveTranscript(tmp_path / "t.txt")
+    for at, item, side in (
+        (1.0, "a", config.LIVE_WHO_ME),
+        (2.0, "b", config.LIVE_WHO_THEM),
+    ):
+        transcript.turn_started(at)
+        transcript.turn_ended(at + 0.5, side)
+        transcript.handle(_committed(item))
+    transcript.handle(_completed("b", "second came first"))
+    monkeypatch.setattr(live, "LIVE_ORDER_WAIT_SECONDS", 0)
+    transcript.tick()
+
+    transcript.handle(_completed("a", "first, late"))
+    transcript.settle()
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:02) Them: second came first\n\n(0:01) Me: first, late\n"
+    )
+
+
+def test_a_session_marks_who_spoke_unless_told_not_to(tmp_path):
+    chunks = [heard(them=tone(1.5)), heard(me=tone(1.5)), heard(me=quiet(1.5))]
+    texts = ["Can you do ten percent off?", "Yes, we can do that."]
+    ask = request(tmp_path)
+
+    result = live.run(ask, chunks=iter(chunks), connect=connector(FakeSocket(texts)))
+
+    assert ask.transcript.read_text("utf-8") == (
+        "(0:00) Them: Can you do ten percent off?\n\n(0:01) Me: Yes, we can do that.\n"
+    )
+    assert result.paragraphs == 2
+    assert live.read_status()["who"] is True
+
+    plain = request(tmp_path, who=False, transcript=tmp_path / "plain.txt")
+    socket = FakeSocket(["All of it in one."])
+
+    live.run(plain, chunks=iter(chunks), connect=connector(socket))
+
+    assert plain.transcript.read_text("utf-8") == "(0:00) All of it in one.\n"
+    assert len(socket.of("input_audio_buffer.commit")) == 1
+    assert live.read_status()["who"] is False
+
+
+def test_what_a_session_starts_with_is_settings_over_env_over_the_apps_own(
+    monkeypatch,
+):
+    db.init_db()
+    assert live.chosen_settings() == (("sr", "en", "mk"), "low", True)
+
+    monkeypatch.setenv("LIVE_LANGUAGES", "de, EN")
+    monkeypatch.setenv("LIVE_DELAY", "high")
+    monkeypatch.setenv("LIVE_WHO", "false")
+    config.get_settings.cache_clear()
+    assert live.chosen_settings() == (("de", "en"), "high", False)
+
+    db.set_preference(live.PREFERENCE_LANGUAGES, "mk")
+    db.set_preference(live.PREFERENCE_DELAY, "medium")
+    db.set_preference(live.PREFERENCE_WHO, live.WHO_ON)
+    assert live.chosen_settings() == (("mk",), "medium", True)
+
+    # "Any language" is a choice; what is no longer valid is passed over.
+    db.set_preference(live.PREFERENCE_LANGUAGES, "")
+    db.set_preference(live.PREFERENCE_DELAY, "a level since removed")
+    db.set_preference(live.PREFERENCE_WHO, "perhaps")
+    assert live.chosen_settings() == ((), "high", False)
+    db.set_preference(live.PREFERENCE_LANGUAGES, "mk, xx")
+    assert live.chosen_settings()[0] == ("de", "en")
 
 
 # --- a whole session ---------------------------------------------------------
@@ -1378,6 +1718,7 @@ def test_the_page_starts_a_session_saying_exactly_what_it_means(monkeypatch):
         "--keyword=Smart Scan",
         "--no-microphone",
         "--delay=medium",
+        "--who",
     ]
     # The settings have a key (the tests' own): none is handed over.
     assert "LIVE_API_KEY" not in started["env"]
@@ -1388,7 +1729,12 @@ def test_the_page_starts_a_session_saying_exactly_what_it_means(monkeypatch):
         "--quiet",
         "--any-language",
         "--no-keywords",
+        "--who",
     ]
+
+    # Switched off in Settings: said too, or the session would ask `.env`.
+    live.start_process("typed-key", who=False)
+    assert started["command"][-1] == "--no-who"
 
 
 def test_a_key_typed_into_the_page_is_handed_over_under_its_own_name(monkeypatch):

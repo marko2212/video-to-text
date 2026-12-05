@@ -75,6 +75,15 @@ def test_the_model_gets_the_transcript_the_earlier_questions_and_the_new_one(
     assert record["cost_usd"] == pytest.approx((10_000 * into + 200 * out) / 1e6)
 
 
+def test_the_model_is_told_what_the_labels_before_a_paragraph_mean():
+    """Without it "Me:" is one more speaker to the model, not whoever asks."""
+    labels = config.LIVE_WHO_LABELS
+
+    assert f'"{labels[config.LIVE_WHO_ME]}:" (said by the user' in ask._PROMPT
+    assert f'"{labels[config.LIVE_WHO_THEM]}:" (said by the others' in ask._PROMPT
+    assert f'"{labels[config.LIVE_WHO_BOTH]}:" (both at once)' in ask._PROMPT
+
+
 def test_a_question_before_anything_was_said_is_still_answered(monkeypatch):
     client = _use(monkeypatch, FakeChatClient("Nothing has been said yet."))
 

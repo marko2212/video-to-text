@@ -30,6 +30,7 @@ def isolated_settings(tmp_path, monkeypatch):
     for name in (
         "LIVE_LANGUAGES",
         "LIVE_DELAY",
+        "LIVE_WHO",
         "LIVE_KEYWORDS",
         "LIVE_PROMPT",
         "LIVE_API_KEY",

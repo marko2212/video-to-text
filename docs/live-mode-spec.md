@@ -28,7 +28,8 @@ Legend: `[x]` done and checked as described, `[~]` in progress, `[ ]` not starte
       what was done about each; 641 tests, 40 bugs put back and caught, a real session
       and the tab in a browser on the reworked engine.
 
-Committed on the owner's word on 2026-12-05 (20:08), not pushed.
+Committed on the owner's word on 2026-12-05 (20:08; the settings and "who speaks" at
+20:39) and pushed.
 
 **What is left is the owner's** (PROJECT.md §5, "The first real use of the live
 transcript"): sound really played while somebody speaks, a real call, real Serbian
@@ -38,6 +39,15 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-05 20:33 **Who speaks, and the settings in the sidebar.** Each paragraph
+  begins with `Me:`, `Them:` or `Both:`, told from which of the two devices was loud
+  (§3.2), and a turn ends where the other side takes over. The languages (`sr, en, mk`
+  unless set), the model's delay and the labels are in Settings in the sidebar, kept in
+  the `preferences` table, and the command line reads them too (`live.chosen_settings`):
+  this replaces "the tab remembers the last start" of 19:59. New: `--who` / `--no-who`,
+  `LIVE_WHO`, `LIVE_LANGUAGES=any`, `who` in the status and the answer. 677 tests,
+  54 of 54 bugs put back were caught; nothing of it has heard real sound, and no request
+  was made. Why: PROJECT.md §3 Live transcript.
 - 2026-12-05 19:59 **Fuller paragraphs, and a tab that remembers.** From the numbers of
   that first session: the pause that ends a turn is 1 s (was 0.7 s), and a turn of one or
   two words within four seconds of its neighbour shares its paragraph (after it, or ahead
@@ -354,6 +364,14 @@ Works on 100 ms frames of the mixed PCM. A frame is *loud* when its RMS is at or
   its paragraph: PROJECT.md §3 Live transcript).
 - A turn with less than 300 ms of loud frames in all (a click, a cough) is not committed:
   `input_audio_buffer.clear` drops it.
+- **Who speaks** (2026-12-05; only when the sound comes from both devices and the request
+  asks for it). The mix carries each device's share of every stretch (`live.Sound`). A
+  frame is *theirs* when the speakers' share is loud (the same bar as above), *mine* when
+  only the microphone's is. A commit says whose the turn was: a side with at least 75 % of
+  its voiced frames, else `both`, empty when no side was heard. When frames of the other
+  side alone come 300 ms in a row during a turn, the turn is committed at the moment its
+  own speech ended and those frames start the next one; until then they are held back,
+  not sent, and a shorter run of them goes on in the open turn in its place.
 - Silence is never sent, so a session left running in a silent room costs nothing.
 
 ### 3.3 The transcript
@@ -364,6 +382,9 @@ Works on 100 ms frames of the mixed PCM. A frame is *loud* when its RMS is at or
   order of the commits (`item_id`), a turn waiting at most 30 s for an earlier one.
 - One paragraph per turn, a blank line between paragraphs, UTF-8. An empty answer writes
   nothing.
+- A turn whose side is known begins with its label after the time: `(0:12) Me: …`,
+  `(0:15) Them: …`, `(0:20) Both: …`. A turn of one or two words is joined only to a
+  paragraph of the same side.
 - With `SERBIAN_LATIN=true`, Serbian Cyrillic is rewritten in Latin, as in recorded
   transcripts.
 - A lost connection writes a `⚠️` line with the time and reconnects (up to 5 times in a
@@ -375,8 +396,10 @@ Works on 100 ms frames of the mixed PCM. A frame is *loud* when its RMS is at or
 ```
 cli.py live                       # capture this computer's sound until stopped
         [--from-file RECORDING]   # instead: play a recording at real speed
-        [--language CODE ...]     # e.g. --language sr --language en (default: LIVE_LANGUAGES)
+        [--language CODE ...]     # e.g. --language sr --language en
+        [--any-language]          # let the model recognise the language
         [--keyword TERM ...] [--prompt TEXT] [--delay minimal|low|medium|high|xhigh]
+        [--who | --no-who]        # mark who speaks (Me / Them), or not
         [--no-microphone]         # only what the speakers play
         [--out FILE]              # default: data/live/live <date time>.txt
         [--max-minutes N]         # stop by itself after N minutes (default 240)
@@ -384,11 +407,14 @@ cli.py live --stop                # ask the running session to finish
 cli.py live --status              # is one running, where is its text, minutes, cost
 ```
 
+- Without `--language`, `--delay` or `--who`: what Settings on the page keep
+  (`preferences` table), then `.env` (`LIVE_LANGUAGES`, where `any` means no language
+  named; `LIVE_DELAY`; `LIVE_WHO`), then `sr, en, mk`, `low`, on.
 - Progress (standard error): one line per final paragraph, so a terminal shows the text.
 - Result (standard output), one JSON object: `status` (`done`, `stopped`, `failed`,
   `running`, `idle`, `stop_requested`, `not_running`), `transcript`, `source`, `model`,
-  `languages`, `started_at`, `seconds`, `seconds_sent`, `paragraphs`, `cost_usd`,
-  `cost_estimated`, `row_id`, `message` (as built; `--no-history` leaves `row_id` null,
+  `languages`, `delay`, `who`, `started_at`, `seconds`, `seconds_sent`, `paragraphs`,
+  `cost_usd`, `cost_estimated`, `row_id`, `message` (as built; `--no-history` leaves `row_id` null,
   and a start while a session runs answers `already_running`, exit code 4).
 - Exit codes as the other commands: 0 done, 1 failed, 4 not started (a session is already
   running; nothing to stop).
@@ -396,7 +422,9 @@ cli.py live --status              # is one running, where is its text, minutes, 
 
 ### 3.5 The page (M2, M3)
 
-- A third tab, "Live". Idle: the options (languages, microphone on or off) and Start.
+- A third tab, "Live". Idle: names and terms, microphone on or off, one line that says
+  the languages, the delay and whether who speaks is marked, and Start. Those three are
+  set in the sidebar's Settings, under "Live transcript", and stored when changed.
   Running: Stop, the time, minutes sent, cost so far, and the transcript in `st.code`
   inside a fragment redrawn every second (measured: the selection survives and grows; it
   has a copy button), with the unfinished tail under it.

@@ -10,14 +10,16 @@ import config
 import db
 import live
 
-# The page opens its database before it draws anything; the tab keeps the
-# languages and the delay of the last session there.
+# The page opens its database before it draws anything: what every live
+# transcript starts with is kept there, and set in the sidebar's Settings.
 _SCRIPT = """
 import streamlit as st
 import app
 import db
 
 db.init_db()
+with st.sidebar:
+    app.render_live_settings(st.session_state.get("locked", False))
 app.render_live_tab(st.session_state.get("locked", False))
 """
 
@@ -49,10 +51,12 @@ def session(monkeypatch) -> dict:
     """A stand-in for the live session: what the tab would see and what it does."""
     world = {"running": False, "status": None, "text": "", "started": [], "stopped": 0}
     world["delays"] = []
+    world["who"] = []
 
-    def start(key, languages, keywords, microphone, delay):
+    def start(key, languages, keywords, microphone, delay, who):
         world["started"].append((key, languages, keywords, microphone))
         world["delays"].append(delay)
+        world["who"].append(who)
         if world.get("problem"):
             return world["problem"]
         world["running"] = True
@@ -105,135 +109,173 @@ def test_before_any_session_the_tab_offers_start_and_says_what_it_costs(session)
     assert not test.exception
 
 
-def test_start_passes_the_options_and_the_running_session_is_shown(session):
+def test_start_passes_the_settings_and_the_running_session_is_shown(session):
     test = _run()
-    test.text_input(key="live_languages").set_value("sr, en")
     test.text_input(key="live_keywords").set_value("Smart Scan, Teams")
     session["text"] = _TEXT
 
     _button(test, "live_start").click().run()
 
+    # The owner's meetings are in these three until somebody sets others.
     assert session["started"] == [
-        ("test-key", ("sr", "en"), ("Smart Scan", "Teams"), True)
+        ("test-key", ("sr", "en", "mk"), ("Smart Scan", "Teams"), True)
     ]
+    assert session["delays"] == [config.DEFAULT_LIVE_DELAY]
+    assert session["who"] == [True]
     assert test.code[0].value == _TEXT.rstrip()
     assert "Listening since 2026-12-04 23:30:00" in _texts(test)
     assert [button.key for button in test.button] == ["live_stop"]
     assert not test.exception
 
 
-def test_the_settings_fill_the_options_and_the_microphone_can_be_left_out(
+def test_the_tab_says_what_is_set_and_where_to_change_it(session):
+    test = _run()
+
+    said = _texts(test)
+    assert (
+        "Languages: sr, en, mk · the model's delay: low · "
+        "who speaks is marked (Me / Them). To change these, open **Settings**"
+    ) in said
+    # Not on the tab any more: one place to set them.
+    assert [field.key for field in test.main.text_input] == ["live_keywords"]
+    assert not test.main.selectbox
+
+    test.checkbox(key="live_microphone").uncheck().run()
+
+    assert "who speaks is not marked without the microphone" in _texts(test)
+
+
+def test_env_fills_the_settings_and_the_microphone_can_be_left_out(
     session, monkeypatch
 ):
     monkeypatch.setenv("LIVE_LANGUAGES", "mk")
+    monkeypatch.setenv("LIVE_DELAY", "high")
+    monkeypatch.setenv("LIVE_WHO", "false")
     config.get_settings.cache_clear()
     test = _run()
-    assert test.text_input(key="live_languages").value == "mk"
+    assert test.sidebar.text_input(key="live_languages").value == "mk"
+    assert test.sidebar.selectbox(key="live_delay").value == "high"
+    assert not test.sidebar.checkbox(key="live_who_box").value
+    assert "who speaks is not marked." in _texts(test)
 
     test.checkbox(key="live_microphone").uncheck()
     _button(test, "live_start").click().run()
 
     assert session["started"] == [("test-key", ("mk",), (), False)]
+    assert (session["delays"], session["who"]) == (["high"], [False])
+    # A start stores nothing: what is kept is what Settings was told.
+    assert db.get_preferences() == {}
 
 
-def test_an_emptied_field_means_what_it_shows_whatever_the_settings_say(
+def test_what_is_set_in_the_sidebar_is_kept_and_starts_the_next_session(
+    session, monkeypatch
+):
+    """The first real session ran with no language named; part of it was not Latin."""
+    monkeypatch.setenv("LIVE_LANGUAGES", "mk")
+    config.get_settings.cache_clear()
+    test = _run()
+    test.sidebar.text_input(key="live_languages").set_value("EN; sr").run()
+    test.sidebar.selectbox(key="live_delay").set_value("medium").run()
+    test.sidebar.checkbox(key="live_who_box").uncheck().run()
+
+    assert db.get_preferences() == {
+        "live_languages": "en, sr",
+        "live_delay": "medium",
+        "live_who": "off",
+    }
+    # The field shows what was understood.
+    assert test.sidebar.text_input(key="live_languages").value == "en, sr"
+    # Another visit: a new browser session.
+    again = _run()
+    assert again.sidebar.text_input(key="live_languages").value == "en, sr"
+    assert again.sidebar.selectbox(key="live_delay").value == "medium"
+    assert not again.sidebar.checkbox(key="live_who_box").value
+
+    _button(again, "live_start").click().run()
+
+    assert session["started"] == [("test-key", ("en", "sr"), (), True)]
+    assert (session["delays"], session["who"]) == (["medium"], [False])
+    assert not again.exception
+
+
+def test_who_speaks_can_be_switched_back_on(session):
+    test = _run()
+    test.sidebar.checkbox(key="live_who_box").uncheck().run()
+    # The tab follows at once, in the same visit.
+    assert "who speaks is not marked." in _texts(test)
+    test.sidebar.checkbox(key="live_who_box").check().run()
+    assert "who speaks is marked (Me / Them)." in _texts(test)
+
+    _button(test, "live_start").click().run()
+
+    assert db.get_preferences() == {"live_who": "on"}
+    assert session["who"] == [True]
+
+
+def test_an_emptied_languages_field_means_any_language_and_is_kept(
     session, monkeypatch
 ):
     """It fell back to LIVE_LANGUAGES, holding a German call to Serbian and English."""
     monkeypatch.setenv("LIVE_LANGUAGES", "sr,en")
+    config.get_settings.cache_clear()
+    test = _run()
+    test.sidebar.text_input(key="live_languages").set_value("").run()
+
+    assert db.get_preferences() == {"live_languages": ""}
+    again = _run()
+    assert again.sidebar.text_input(key="live_languages").value == ""
+    assert "Languages: any ·" in _texts(again)
+
+    _button(again, "live_start").click().run()
+
+    # An empty tuple: `live.start_process` turns it into --any-language.
+    assert session["started"] == [("test-key", (), (), True)]
+    assert not again.exception
+
+
+def test_an_emptied_terms_field_means_none_whatever_the_settings_say(
+    session, monkeypatch
+):
     monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
     config.get_settings.cache_clear()
     test = _run()
-    test.text_input(key="live_languages").set_value("")
+    assert test.text_input(key="live_keywords").value == "Smart Scan"
     test.text_input(key="live_keywords").set_value("")
 
     _button(test, "live_start").click().run()
 
-    # Empty tuples: `live.start_process` turns them into --any-language and
-    # --no-keywords for the session it starts.
-    assert session["started"] == [("test-key", (), (), True)]
-    assert not test.exception
+    assert session["started"][0][2] == ()
 
 
-def test_the_languages_and_the_delay_of_the_last_start_are_there_next_time(
-    session, monkeypatch
-):
-    """The first real session ran with the field empty; part of it was not Latin."""
-    monkeypatch.setenv("LIVE_LANGUAGES", "mk")
-    config.get_settings.cache_clear()
-    test = _run()
-    assert test.selectbox(key="live_delay").value == config.DEFAULT_LIVE_DELAY
-    test.text_input(key="live_languages").set_value("EN; sr")
-    test.selectbox(key="live_delay").set_value("medium")
-
-    _button(test, "live_start").click().run()
-
-    assert session["delays"] == ["medium"]
-    kept = db.get_preferences()
-    assert (kept["live_languages"], kept["live_delay"]) == ("en, sr", "medium")
-    # Another visit: a new browser session, the one before it has ended.
-    session.update(running=False, status=None)
-    again = _run()
-    assert again.text_input(key="live_languages").value == "en, sr"
-    assert again.selectbox(key="live_delay").value == "medium"
-    assert not again.exception
-
-
-def test_an_emptied_languages_field_is_remembered_as_empty(session, monkeypatch):
-    monkeypatch.setenv("LIVE_LANGUAGES", "mk")
-    config.get_settings.cache_clear()
-    test = _run()
-    test.text_input(key="live_languages").set_value("")
-    _button(test, "live_start").click().run()
-    session.update(running=False, status=None)
-
-    assert _run().text_input(key="live_languages").value == ""
-
-
-def test_a_start_that_did_not_happen_is_not_remembered(session):
-    test = _run()
-    test.text_input(key="live_languages").set_value("sr, xx")
-    _button(test, "live_start").click().run()
-    session["problem"] = "Capturing this computer's sound needs the `live` extra"
-    test.text_input(key="live_languages").set_value("sr")
-    test.selectbox(key="live_delay").set_value("high")
-    _button(test, "live_start").click().run()
-
-    assert session["delays"] == ["high"]
-    assert db.get_preferences() == {}
-
-
-def test_the_delay_is_the_settings_until_one_was_chosen_or_is_no_longer_offered(
+def test_the_delay_is_envs_until_one_was_chosen_or_is_no_longer_offered(
     session, monkeypatch
 ):
     monkeypatch.setenv("LIVE_DELAY", "high")
     config.get_settings.cache_clear()
-    assert _run().selectbox(key="live_delay").value == "high"
+    assert _run().sidebar.selectbox(key="live_delay").value == "high"
 
     db.set_preference("live_delay", "a level since removed")
     test = _run()
 
-    assert test.selectbox(key="live_delay").value == "high"
+    assert test.sidebar.selectbox(key="live_delay").value == "high"
     assert not test.exception
 
 
-def test_codes_typed_with_capitals_or_semicolons_are_understood(session):
+def test_a_language_the_model_does_not_take_is_not_saved_and_nothing_starts(session):
     test = _run()
-    test.text_input(key="live_languages").set_value("SR; En")
+    test.sidebar.text_input(key="live_languages").set_value("sr, xx").run()
+
+    assert "Not a language the live model takes: xx" in test.sidebar.error[0].value
+    assert db.get_preferences() == {}
 
     _button(test, "live_start").click().run()
 
-    assert session["started"][0][1] == ("sr", "en")
-
-
-def test_a_language_the_model_does_not_take_is_refused_before_anything_starts(session):
-    test = _run()
-    test.text_input(key="live_languages").set_value("sr, xx")
-
-    _button(test, "live_start").click().run()
-
-    assert "does not take xx" in test.error[0].value
+    assert any("does not take xx" in error.value for error in test.main.error)
     assert session["started"] == []
+    # Corrected, it is saved and the complaint is gone.
+    test.sidebar.text_input(key="live_languages").set_value("sr").run()
+    assert db.get_preferences() == {"live_languages": "sr"}
+    assert not test.sidebar.error
 
 
 def test_a_session_that_cannot_start_says_why(session):
@@ -348,7 +390,7 @@ def test_stop_ends_the_session_and_its_transcript_stays_on_the_tab(session):
 def test_stop_keeps_what_was_chosen_and_typed_on_the_tab(session):
     """The rerun after Stop reset the answer model, and the form its fields."""
     test = _run()
-    test.text_input(key="live_languages").set_value("mk")
+    test.text_input(key="live_keywords").set_value("Teams")
     session["text"] = _TEXT
     _button(test, "live_start").click().run()
     nano = config.ANSWER_MODELS[1]
@@ -357,7 +399,7 @@ def test_stop_keeps_what_was_chosen_and_typed_on_the_tab(session):
     _button(test, "live_stop").click().run()
 
     assert test.selectbox(key="live_answer_model").value == nano
-    assert test.text_input(key="live_languages").value == "mk"
+    assert test.text_input(key="live_keywords").value == "Teams"
     assert not test.exception
 
 

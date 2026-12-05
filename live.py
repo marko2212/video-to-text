@@ -8,9 +8,11 @@ copied while the meeting is still running.
 
 The live model does not decide where a turn ends; :class:`PauseDetector` does,
 by loudness. Silence is never sent, so a session in a silent room costs
-nothing. One session runs at a time on a computer, as its own process; other
-processes (the page, a second command) see it through a locked file, read its
-status file and stop it with a stop file.
+nothing. The same class says who spoke in a turn, the microphone's side or the
+speakers', from which of the two devices was loud. One session runs at a time
+on a computer, as its own process; other processes (the page, a second
+command) see it through a locked file, read its status file and stop it with
+a stop file.
 
 This module is UI-agnostic — it never imports Streamlit. What the API takes
 and answers is written down in ``docs/live-mode-spec.md``.
@@ -46,12 +48,14 @@ from config import (
     LIVE_CHUNK_MS,
     LIVE_CLOSE_TIMEOUT_SECONDS,
     LIVE_CONNECT_TIMEOUT_SECONDS,
+    LIVE_DELAYS,
     LIVE_DEVICE_AHEAD_MS,
     LIVE_DEVICE_LATE_MS,
     LIVE_FINISH_WAIT_SECONDS,
     LIVE_FRAME_MS,
     LIVE_JOIN_GAP_SECONDS,
     LIVE_JOIN_WORDS,
+    LIVE_LANGUAGES,
     LIVE_LOCK_FILENAME,
     LIVE_LOCK_RETRY_SECONDS,
     LIVE_MAX_TURN_SECONDS,
@@ -85,9 +89,16 @@ from config import (
     LIVE_STOP_FILENAME,
     LIVE_STOP_WAIT_SECONDS,
     LIVE_TRANSCRIPT_PREFIX,
+    LIVE_WHO_BOTH,
+    LIVE_WHO_LABELS,
+    LIVE_WHO_ME,
+    LIVE_WHO_SHARE,
+    LIVE_WHO_SWITCH_MS,
+    LIVE_WHO_THEM,
     LIVE_WS_URL,
     PROVIDER_OPENAI,
     get_settings,
+    split_list,
 )
 from exceptions import (
     AppError,
@@ -130,6 +141,14 @@ STATE_DONE = "done"
 STATE_STOPPED = "stopped"
 STATE_FAILED = "failed"
 
+# What Settings on the page keeps for every live transcript, by the names it
+# is stored under in the history database (the page's widgets use the same).
+PREFERENCE_LANGUAGES = "live_languages"
+PREFERENCE_DELAY = "live_delay"
+PREFERENCE_WHO = "live_who"
+WHO_ON = "on"
+WHO_OFF = "off"
+
 
 @dataclass(frozen=True)
 class Step:
@@ -144,11 +163,38 @@ class Step:
         at: Seconds from the session's start: when the turn's speech began,
             for a ``"start"`` step; when it ended (its last loud moment), for
             a ``"commit"`` step.
+        who: For a ``"commit"`` step, who spoke in the turn:
+            :data:`config.LIVE_WHO_ME`, :data:`config.LIVE_WHO_THEM`,
+            :data:`config.LIVE_WHO_BOTH`, or empty when it cannot be told
+            (one device only, a recording).
     """
 
     kind: str
     audio: bytes = b""
     at: float = 0.0
+    who: str = ""
+
+
+class Sound(bytes):
+    """Mixed sound that still knows what each device gave to it.
+
+    Attributes:
+        sides: Each device's own samples over the same stretch, as long as
+            the mix, in the order the devices were opened: the speakers,
+            then the microphone. Empty when the sound did not come from
+            several devices.
+    """
+
+    sides: tuple[bytes, ...] = ()
+
+
+def _extend(steps: list[Step], more: list[Step]) -> None:
+    """Add steps to a list; neighbouring pieces of sound to send become one."""
+    for step in more:
+        if step.kind == "audio" and steps and steps[-1].kind == "audio":
+            steps[-1] = Step("audio", audio=steps[-1].audio + step.audio)
+        else:
+            steps.append(step)
 
 
 class PauseDetector:
@@ -158,6 +204,10 @@ class PauseDetector:
     with what to send and when a turn is over. Quiet between turns is held
     back, except a short stretch just before speech starts.
 
+    Fed with :class:`Sound` of two devices, it also says who spoke in each
+    turn, and ends a turn where the other side takes over, pause or no pause
+    (:data:`config.LIVE_WHO_SWITCH_MS`).
+
     Attributes:
         in_turn: True while a turn is open (speech has started and has not
             been committed or dropped).
@@ -165,12 +215,30 @@ class PauseDetector:
         sent_ms: Milliseconds of sound passed on for sending.
     """
 
-    def __init__(self) -> None:
-        """Start idle, with nothing heard."""
+    def __init__(self, who: bool = True) -> None:
+        """Start idle, with nothing heard.
+
+        Args:
+            who: Tell the two sides apart when the sound says what each
+                device gave; off, every turn is of nobody known and ends
+                only at a pause.
+        """
         self.in_turn = False
         self.heard_ms = 0
         self.sent_ms = 0
+        self._who = who
         self._rest = b""
+        # The speakers' and the microphone's own sound, cut into the same
+        # frames as the mix (silence where it is not known).
+        self._sides = [b"", b""]
+        # Frames in which the other side alone was heard, not yet sent:
+        # (frame, loud, whose, when it began).
+        self._held: list[tuple[bytes, bool, str, int]] = []
+        # The open turn: whose it is, how long each side was heard in it, and
+        # when its last loud frame ended.
+        self._voice = ""
+        self._side_ms = {LIVE_WHO_THEM: 0, LIVE_WHO_ME: 0}
+        self._spoke_ms = 0
         self._preroll: deque[bytes] = deque(maxlen=LIVE_PREROLL_MS // LIVE_FRAME_MS)
         self._levels: deque[int] = deque(maxlen=LIVE_NOISE_WINDOW_MS // LIVE_FRAME_MS)
         self._turn_ms = 0
@@ -187,30 +255,34 @@ class PauseDetector:
             The steps this piece leads to, in order. Neighbouring pieces of
             sound to send are joined into one step.
         """
-        self._rest += pcm
+        self._take(pcm)
         steps: list[Step] = []
         while len(self._rest) >= _FRAME_BYTES:
             frame, self._rest = self._rest[:_FRAME_BYTES], self._rest[_FRAME_BYTES:]
-            for step in self._frame(frame):
-                if step.kind == "audio" and steps and steps[-1].kind == "audio":
-                    steps[-1] = Step("audio", audio=steps[-1].audio + step.audio)
-                else:
-                    steps.append(step)
+            them, me = (side[:_FRAME_BYTES] for side in self._sides)
+            self._sides = [side[_FRAME_BYTES:] for side in self._sides]
+            _extend(steps, self._frame(frame, them, me))
         return steps
 
     def flush(self) -> list[Step]:
         """End the stream: close the turn that is still open.
 
         Returns:
-            A commit (or a drop) for an open turn, else nothing.
+            What was held back, if anything, and a commit (or a drop) for an
+            open turn; else nothing.
         """
         self._rest = b""
-        return [self._close()] if self.in_turn else []
+        self._sides = [b"", b""]
+        steps = self._release()
+        if self.in_turn:
+            steps.append(self._close())
+        return steps
 
     def abandon(self) -> None:
         """Forget the open turn without a step (its session is gone)."""
         self.in_turn = False
         self._preroll.clear()
+        self._held.clear()
 
     def skip(self, pcm: bytes) -> None:
         """Let this sound pass unjudged: there is no session to send it to.
@@ -221,11 +293,25 @@ class PauseDetector:
         Args:
             pcm: Mono 16-bit samples; any length.
         """
-        self._rest += pcm
+        self._take(pcm)
         frames = len(self._rest) // _FRAME_BYTES
         self._rest = self._rest[frames * _FRAME_BYTES :]
+        self._sides = [side[frames * _FRAME_BYTES :] for side in self._sides]
         self.heard_ms += frames * LIVE_FRAME_MS
         self._preroll.clear()
+        self._held.clear()
+
+    def _take(self, pcm: bytes) -> None:
+        """Add a piece of sound to what waits to be cut into frames."""
+        sides = getattr(pcm, "sides", ())
+        known = (
+            self._who
+            and len(sides) == len(self._sides)
+            and all(len(side) == len(pcm) for side in sides)
+        )
+        self._rest += pcm
+        for index in range(len(self._sides)):
+            self._sides[index] += sides[index] if known else bytes(len(pcm))
 
     def _room(self) -> float:
         """Return the room's own level: the quiet end of the last seconds.
@@ -237,13 +323,45 @@ class PauseDetector:
             return 0.0
         return float(sorted(self._levels)[_NOISE_RANK])
 
-    def _frame(self, frame: bytes) -> list[Step]:
-        """Judge one frame and say what follows from it."""
+    def _frame(self, frame: bytes, them: bytes, me: bytes) -> list[Step]:
+        """Judge one frame and say what follows from it.
+
+        Args:
+            frame: The mixed sound.
+            them: What the speakers gave to it (silence when not known).
+            me: What the microphone gave to it.
+        """
         level = audioop.rms(frame, _SAMPLE_BYTES)
-        loud = level >= max(LIVE_SILENCE_RMS, self._room() * LIVE_NOISE_FACTOR)
+        bar = max(LIVE_SILENCE_RMS, self._room() * LIVE_NOISE_FACTOR)
+        # The speakers first: without a headset the microphone hears them too.
+        voice = ""
+        if audioop.rms(them, _SAMPLE_BYTES) >= bar:
+            voice = LIVE_WHO_THEM
+        elif audioop.rms(me, _SAMPLE_BYTES) >= bar:
+            voice = LIVE_WHO_ME
         self._levels.append(level)
-        began_ms = self.heard_ms
+        self._held.append((frame, level >= bar, voice, self.heard_ms))
         self.heard_ms += LIVE_FRAME_MS
+        steps: list[Step] = []
+        if self.in_turn and voice and self._voice and voice != self._voice:
+            # The other side, alone. A cough, or the answer? Held back until
+            # it has gone on long enough to be the answer; then this turn
+            # ends where its own speech ended and the answer begins the next.
+            if len(self._held) * LIVE_FRAME_MS < LIVE_WHO_SWITCH_MS:
+                return steps
+            steps.append(self._close())
+        return steps + self._release()
+
+    def _release(self) -> list[Step]:
+        """Pass on the frames that were held back, in the turn that is open now."""
+        held, self._held = self._held, []
+        steps: list[Step] = []
+        for frame, loud, voice, began_ms in held:
+            _extend(steps, self._step(frame, loud, voice, began_ms))
+        return steps
+
+    def _step(self, frame: bytes, loud: bool, voice: str, began_ms: int) -> list[Step]:
+        """Take one judged frame into the open turn, or start a turn with it."""
         if not self.in_turn:
             if not loud:
                 self._preroll.append(frame)
@@ -254,6 +372,11 @@ class PauseDetector:
             self._turn_ms = (len(before) // _FRAME_BYTES + 1) * LIVE_FRAME_MS
             self._speech_ms = LIVE_FRAME_MS
             self._quiet_ms = 0
+            self._spoke_ms = began_ms + LIVE_FRAME_MS
+            self._voice = voice
+            self._side_ms = {LIVE_WHO_THEM: 0, LIVE_WHO_ME: 0}
+            if voice:
+                self._side_ms[voice] = LIVE_FRAME_MS
             self.sent_ms += self._turn_ms
             return [
                 Step("start", at=began_ms / 1000),
@@ -265,8 +388,12 @@ class PauseDetector:
         if loud:
             self._speech_ms += LIVE_FRAME_MS
             self._quiet_ms = 0
+            self._spoke_ms = began_ms + LIVE_FRAME_MS
         else:
             self._quiet_ms += LIVE_FRAME_MS
+        if voice:
+            self._side_ms[voice] += LIVE_FRAME_MS
+            self._voice = self._voice or voice
         long_turn = self._turn_ms >= LIVE_SOFT_TURN_SECONDS * 1000
         pause = LIVE_SHORT_PAUSE_MS if long_turn else LIVE_PAUSE_MS
         if self._quiet_ms >= pause or self._turn_ms >= LIVE_MAX_TURN_SECONDS * 1000:
@@ -278,7 +405,18 @@ class PauseDetector:
         self.in_turn = False
         if self._speech_ms < LIVE_MIN_SPEECH_MS:
             return Step("drop")
-        return Step("commit", at=(self.heard_ms - self._quiet_ms) / 1000)
+        return Step("commit", at=self._spoke_ms / 1000, who=self._spoke())
+
+    def _spoke(self) -> str:
+        """Say whose the open turn was, by how long each side was heard in it."""
+        them, me = self._side_ms[LIVE_WHO_THEM], self._side_ms[LIVE_WHO_ME]
+        if not them + me:
+            return ""
+        if me >= (them + me) * LIVE_WHO_SHARE:
+            return LIVE_WHO_ME
+        if them >= (them + me) * LIVE_WHO_SHARE:
+            return LIVE_WHO_THEM
+        return LIVE_WHO_BOTH
 
 
 class _ToMono:
@@ -375,8 +513,8 @@ class _Aligner:
             now: The clock.
 
         Returns:
-            Mixed samples; empty while a device that was just delivering is
-            waited for.
+            Mixed samples, with each device's share of them (:class:`Sound`);
+            empty while a device that was just delivering is waited for.
         """
         late = LIVE_DEVICE_LATE_MS / 1000
         flowing = [
@@ -398,15 +536,20 @@ class _Aligner:
         if not ready:
             return b""
         mixed = b""
+        # A device that is not flowing gave silence to this stretch.
+        shares = [bytes(ready)] * len(self._waiting)
         ahead = LIVE_DEVICE_AHEAD_MS * _SECOND_BYTES // 1000
         for index in flowing:
             sound = self._waiting[index]
-            mixed = mix(mixed, bytes(sound[:ready]))
+            shares[index] = bytes(sound[:ready])
+            mixed = mix(mixed, shares[index])
             del sound[:ready]
             if len(sound) > ahead:
                 # This device's clock runs ahead of the others': stay with them.
                 del sound[: len(sound) - ahead]
-        return mixed
+        heard = Sound(mixed)
+        heard.sides = tuple(shares)
+        return heard
 
 
 def capture(stop: threading.Event, microphone: bool = True) -> Iterator[bytes]:
@@ -415,10 +558,12 @@ def capture(stop: threading.Event, microphone: bool = True) -> Iterator[bytes]:
     What the default output device plays is recorded through its WASAPI
     loopback (Windows only, through the ``live`` extra), so a meeting in any
     application is heard without a virtual cable. The microphone adds the
-    owner's own voice. The two are mixed into one stream (:class:`_Aligner`);
-    while nothing plays and nobody speaks, silence is yielded, so time goes
-    on. When the caller was busy for a while (a reconnect), what the devices
-    delivered meanwhile comes in one piece; no silence is made up for it.
+    owner's own voice. The two are mixed into one stream (:class:`_Aligner`)
+    that still says what each gave (:class:`Sound`), which is how a turn is
+    known to be the owner's or the others'; while nothing plays and nobody
+    speaks, silence is yielded, so time goes on. When the caller was busy for
+    a while (a reconnect), what the devices delivered meanwhile comes in one
+    piece; no silence is made up for it.
 
     Args:
         stop: Set to end the capture.
@@ -782,7 +927,9 @@ class _Turn:
     """A committed turn that waits for its text.
 
     ``at`` and ``ended``: when its speech began and ended, in seconds from the
-    session's start; ``committed``: the clock's moment its text was asked for.
+    session's start; ``committed``: the clock's moment its text was asked for;
+    ``who``: who spoke in it (a key of :data:`config.LIVE_WHO_LABELS`, or
+    empty when that is not known).
     """
 
     at: float
@@ -791,6 +938,7 @@ class _Turn:
     text: str | None = None
     lost: bool = False
     failed: bool = False
+    who: str = ""
 
 
 class LiveTranscript:
@@ -807,6 +955,11 @@ class LiveTranscript:
     continues the paragraph before it, or the next turn continues it. So the
     blank line that parts two paragraphs is written ahead of the second one,
     not after the first, and the file is only ever added to.
+
+    A turn whose speaker is known begins with that side's label after its
+    time (``(0:12) Me: …``, :data:`config.LIVE_WHO_LABELS`), and continues
+    only a paragraph of the same side: a "Yes." is not put into the mouth of
+    whoever asked.
 
     Attributes:
         path: The file the paragraphs are appended to.
@@ -836,12 +989,13 @@ class LiveTranscript:
         self._on_paragraph = on_paragraph
         self._lock = threading.RLock()
         # Turns begun and not yet answered with "committed": when the speech
-        # of each began and, once the turn is closed, ended.
-        self._starts: deque[list[float]] = deque()
+        # of each began and, once the turn is closed, ended, and who spoke.
+        self._starts: deque[tuple[float, float, str]] = deque()
         self._turns: dict[str, _Turn] = {}
         self._partial: dict[str, str] = {}
-        # Turns the others stopped waiting for, by item id: when each began.
-        self._given_up: dict[str, float] = {}
+        # Turns the others stopped waiting for, by item id: when each began,
+        # and who spoke.
+        self._given_up: dict[str, tuple[float, str]] = {}
         # Lines the file would not take (a full disk, a lock): tried again.
         self._unwritten: list[str] = []
         self._write_failed = False
@@ -850,9 +1004,10 @@ class LiveTranscript:
         # The paragraph written last, while a turn may still continue it: when
         # its speech ended (None: nothing to continue, the last line was a
         # note or a text that came out of order), and whether all of it so
-        # far is turns of a word or two.
+        # far is turns of a word or two, and whose it is.
         self._open_end: float | None = None
         self._open_short = False
+        self._open_who = ""
         self._to_latin = get_settings().serbian_latin
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("", encoding="utf-8")
@@ -860,13 +1015,19 @@ class LiveTranscript:
     def turn_started(self, at: float) -> None:
         """Note that a turn began ``at`` seconds into the session."""
         with self._lock:
-            self._starts.append([at, at])
+            self._starts.append((at, at, ""))
 
-    def turn_ended(self, at: float) -> None:
-        """Note that the speech of the turn begun last ended ``at`` seconds in."""
+    def turn_ended(self, at: float, who: str = "") -> None:
+        """Note when the speech of the turn begun last ended, and who spoke.
+
+        Args:
+            at: Seconds from the session's start.
+            who: A key of :data:`config.LIVE_WHO_LABELS`, or empty when the
+                speaker is not known.
+        """
         with self._lock:
             if self._starts:
-                self._starts[-1][1] = at
+                self._starts[-1] = (self._starts[-1][0], at, who)
 
     def turn_dropped(self) -> None:
         """Forget the turn that was started last and will not be committed."""
@@ -896,9 +1057,11 @@ class LiveTranscript:
         item_id = event.get("item_id") or ""
         with self._lock:
             if kind == "input_audio_buffer.committed":
-                at, ended = self._starts.popleft() if self._starts else (0.0, 0.0)
+                at, ended, who = (
+                    self._starts.popleft() if self._starts else (0.0, 0.0, "")
+                )
                 self._turns[item_id] = _Turn(
-                    at=at, ended=ended, committed=time.monotonic()
+                    at=at, ended=ended, committed=time.monotonic(), who=who
                 )
             elif kind == "conversation.item.input_audio_transcription.delta":
                 self._partial[item_id] = self._partial.get(item_id, "") + (
@@ -912,9 +1075,9 @@ class LiveTranscript:
                 elif item_id in self._given_up:
                     # Late, after the others went ahead: still written, with
                     # the time it was said, rather than thrown away.
-                    at = self._given_up.pop(item_id)
+                    at, who = self._given_up.pop(item_id)
                     if text.strip():
-                        self._append(f"({format_clock(at)}) {text.strip()}")
+                        self._append(f"{self._moment(at, who)}{text.strip()}")
             elif kind == "conversation.item.input_audio_transcription.failed":
                 self._partial.pop(item_id, None)
                 logger.warning("Live turn %s could not be transcribed", item_id)
@@ -922,7 +1085,8 @@ class LiveTranscript:
                     self._turns[item_id].lost = True
                     self._turns[item_id].failed = True
                 elif item_id in self._given_up:
-                    self._append(self._missing(self._given_up.pop(item_id), True), True)
+                    at, _ = self._given_up.pop(item_id)
+                    self._append(self._missing(at, True), True)
             else:
                 return
             self._write_ready()
@@ -965,7 +1129,7 @@ class LiveTranscript:
         leaves a line instead of nothing.
         """
         with self._lock:
-            for at in self._given_up.values():
+            for at, _ in self._given_up.values():
                 self._append(self._missing(at), note=True)
             self._given_up.clear()
             for turn in self._turns.values():
@@ -975,7 +1139,7 @@ class LiveTranscript:
                 elif turn.failed or not turn.lost:
                     self._append(self._missing(turn.at, turn.failed), note=True)
             self._turns.clear()
-            for at, _ in self._starts:
+            for at, *_ in self._starts:
                 self._append(self._missing(at), note=True)
             self._starts.clear()
             self._partial.clear()
@@ -1026,7 +1190,7 @@ class LiveTranscript:
                 # The others go ahead. Its text is still written if it comes
                 # late; the end of the session says so if it never does.
                 logger.warning("Live turn %s got no text in %.0f s", item_id, waited)
-                self._given_up[item_id] = turn.at
+                self._given_up[item_id] = (turn.at, turn.who)
                 continue
             text = (turn.text or "").strip()
             if text:
@@ -1041,14 +1205,15 @@ class LiveTranscript:
         one's speech ended and either of the two is a word or two long: this
         turn (an "Okay." after what somebody said), or all of that paragraph
         so far (an "Okay," before what somebody goes on to say). Two turns of
-        more words each are never joined.
+        more words each are never joined, nor are turns of different sides.
         """
         short = len(text.split()) <= LIVE_JOIN_WORDS
         near = (
             self._open_end is not None
             and turn.at - self._open_end <= LIVE_JOIN_GAP_SECONDS
+            and turn.who == self._open_who
         )
-        moment = f"({format_clock(turn.at)}) "
+        moment = self._moment(turn.at, turn.who)
         if near and (short or self._open_short):
             self._append(text, joined=moment)
             self._open_short = self._open_short and short
@@ -1056,6 +1221,13 @@ class LiveTranscript:
             self._append(f"{moment}{text}")
             self._open_short = short
         self._open_end = turn.ended
+        self._open_who = turn.who
+
+    @staticmethod
+    def _moment(at: float, who: str) -> str:
+        """Word what a turn's text begins with: its time and, if known, its side."""
+        label = LIVE_WHO_LABELS.get(who)
+        return f"({format_clock(at)}) {label}: " if label else f"({format_clock(at)}) "
 
     def _append(self, line: str, note: bool = False, joined: str = "") -> None:
         """Add to the file: a paragraph of speech, more of the last one, or a note.
@@ -1066,8 +1238,9 @@ class LiveTranscript:
                 paragraph, so a session with notes only still counts as one
                 in which nothing was said.
             joined: Given, the line continues the paragraph written last, on
-                its line: the moment it was said, as ``"(M:SS) "``. The file
-                does not get it; the listener does, who hears turn by turn.
+                its line: the moment it was said and by whom, as ``"(M:SS) "``
+                or ``"(M:SS) Me: "``. The file does not get it; the listener
+                does, who hears turn by turn.
         """
         if self._to_latin:
             line = serbian.to_latin_if_serbian(line)
@@ -1127,6 +1300,8 @@ class LiveRequest:
         delay: One of :data:`config.LIVE_DELAYS`.
         microphone: Also listen to the microphone (capture source).
         max_minutes: The session stops by itself after this long.
+        who: Mark each paragraph with who spoke, the microphone's side or the
+            speakers' (only a capture with the microphone can tell).
     """
 
     # Out of repr(): a request printed into a log or an error must not show it.
@@ -1140,6 +1315,7 @@ class LiveRequest:
     delay: str = ""
     microphone: bool = True
     max_minutes: float = 0.0
+    who: bool = True
 
 
 @dataclass
@@ -1170,6 +1346,33 @@ class LiveResult:
     paragraphs: int = 0
     cost_usd: float = 0.0
     message: str = ""
+
+
+def chosen_settings() -> tuple[tuple[str, ...], str, bool]:
+    """Return what a live transcript starts with unless it is told otherwise.
+
+    What was chosen in Settings on the page (kept in the history database)
+    comes before what ``.env`` says, which comes before the app's own
+    defaults. A stored value that is no longer valid is passed over.
+
+    Returns:
+        The language codes expected (empty: any language), the model's
+        delay, and whether each paragraph is marked with who spoke.
+    """
+    settings = get_settings()
+    stored = db.get_preferences()
+    languages = split_list(settings.live_languages)
+    if PREFERENCE_LANGUAGES in stored:
+        codes = split_list(stored[PREFERENCE_LANGUAGES])
+        if all(code in LIVE_LANGUAGES for code in codes):
+            languages = codes
+    delay = stored.get(PREFERENCE_DELAY)
+    if delay not in LIVE_DELAYS:
+        delay = settings.live_delay
+    who = {WHO_ON: True, WHO_OFF: False}.get(
+        stored.get(PREFERENCE_WHO, ""), settings.live_who
+    )
+    return tuple(languages), delay, who
 
 
 def default_transcript_path(started: datetime | None = None) -> Path:
@@ -1367,6 +1570,7 @@ def start_process(
     keywords: tuple[str, ...] = (),
     microphone: bool = True,
     delay: str = "",
+    who: bool = True,
 ) -> str | None:
     """Start a live session as a process of its own, and wait until it is up.
 
@@ -1386,6 +1590,7 @@ def start_process(
         microphone: Also listen to the microphone.
         delay: One of :data:`config.LIVE_DELAYS`; empty leaves it to the
             settings.
+        who: Mark each paragraph with who spoke.
 
     Returns:
         ``None`` once the session is up (running, or still connecting after
@@ -1401,6 +1606,9 @@ def start_process(
         command.append("--no-microphone")
     if delay:
         command.append(f"--delay={delay}")
+    # Said either way: the page shows the choice, so the session must not
+    # take another one from the settings.
+    command.append("--who" if who else "--no-who")
     environment = dict(os.environ)
     if api_key and not get_settings().openai_api_key:
         # Not as OPENAI_API_KEY: the session's own load_dotenv(override=True)
@@ -1497,7 +1705,7 @@ class _Runner:
         self.connect = connect
         self.started = datetime.now()
         self.began = time.monotonic()
-        self.detector = PauseDetector()
+        self.detector = PauseDetector(who=request.who)
         self.transcript = LiveTranscript(request.transcript, on_paragraph)
         self.session: _Session | None = None
         self.failure: AppError | None = None
@@ -1567,7 +1775,7 @@ class _Runner:
                     }
                 )
         elif step.kind == "commit":
-            self.transcript.turn_ended(step.at)
+            self.transcript.turn_ended(step.at, step.who)
             self.session.send({"type": "input_audio_buffer.commit"})
         else:
             self.session.send({"type": "input_audio_buffer.clear"})
@@ -1702,6 +1910,7 @@ class _Runner:
             "model": LIVE_MODEL,
             "languages": list(self.request.languages),
             "delay": self.request.delay,
+            "who": self.request.who,
             "started_at": self.started.strftime("%Y-%m-%d %H:%M:%S"),
             "seconds": round(time.monotonic() - self.began, 1),
             "seconds_sent": round(sent, 1),
