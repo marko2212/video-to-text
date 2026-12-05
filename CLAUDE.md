@@ -24,7 +24,8 @@ A change to the command line (commands, options, statuses, notices) also lands i
 - **Constants live in `config.py` only** — no format lists, model names, or limits
   duplicated in `app.py` / `transcribe.py`.
 - **`app.py` is UI only** — no ffmpeg, IO, or API calls inline; that belongs in
-  `audio.py` / `transcribe.py` (which must stay Streamlit-free).
+  `audio.py` / `transcribe.py` / `live.py` (which must stay Streamlit-free). A live
+  session is its own process (`cli.py live`), never a thread of the page.
 - **The order of a run lives in `runs.py`** (the page and `cli.py` share it). It sets results
   one by one: Stop points for the page, none between the History row and the discard (§3).
 - **Never widen `.gitignore` to `*.db`** — only `data/transcriptions.db` (+ `-*`).
@@ -49,7 +50,8 @@ A change to the command line (commands, options, statuses, notices) also lands i
 `make run` · `make lint` / `make format` · `make test` · `make check` (CI gate) · command line: `scripts/v2t.bat` (README → Command line; in real use it writes the real History) · README screenshots + demo GIF: `scripts/dev/readme-screenshots/run.ps1` (demo data, isolated copy).
 
 **Syncing:** `make sync` / `upgrade` / `reset` keep the offline backend when it is installed
-(`EXTRAS` in the Makefile); `make sync-local` adds it. **Plain `uv sync` uninstalls it**
+(`EXTRAS` in the Makefile); `make sync-local` adds it. The same holds for the live
+transcript's sound capture (the `live` extra, `make sync-live`). **Plain `uv sync` uninstalls both**
 (uv sync is exact) — use `uv sync --extra local`, or `uv run --no-sync` to avoid syncing.
 
 Tests run without network or ffmpeg. CI runs `make check` on push/PR **with no ffmpeg** (this

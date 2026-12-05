@@ -38,8 +38,13 @@ dependencies = [
     "pydantic-settings>=2.0",
     # pydub imports the stdlib `audioop` module, which was removed in Python 3.13
     # (PEP 594). audioop-lts is the official backport that pydub picks up via the
-    # `pyaudioop` shim. Only needed on 3.13+.
+    # `pyaudioop` shim. Only needed on 3.13+. live.py imports `audioop` itself
+    # (loudness, mono, resampling), so this line is its dependency as well.
     "audioop-lts>=0.2.1; python_version >= '3.13'",
+    # The live transcript (live.py) talks to OpenAI's Realtime endpoint over a
+    # WebSocket. The pinned openai SDK has no client for transcription
+    # sessions, and a plain socket needs none. Pure Python, no dependencies.
+    "websockets>=14.0",
 ]
 
 classifiers = [
@@ -54,6 +59,13 @@ classifiers = [
 [project.optional-dependencies]
 local = [
     "faster-whisper>=1.1",
+]
+# Capturing this computer's own sound for the live transcript (what the
+# speakers play, plus the microphone). Install with: uv sync --extra live
+# Windows only: a PyAudio build whose WASAPI output devices can be recorded.
+# Elsewhere the extra installs nothing and `live --from-file` still works.
+live = [
+    "PyAudioWPatch>=0.2.12.9; sys_platform == 'win32'",
 ]
 
 [project.urls]

@@ -443,6 +443,22 @@ def test_clean_up_refuses_at_click_time_too(tmp_path):
     assert (uploads / "call.wav").exists()
 
 
+def test_clean_up_is_refused_while_a_live_transcript_runs(monkeypatch):
+    """Its lock and status are in temp/: the clean-up stopped halfway at them."""
+    import live
+
+    uploads = config.get_settings().upload_dir
+    uploads.mkdir(parents=True, exist_ok=True)
+    (uploads / "call.wav").write_bytes(b"x")
+    monkeypatch.setattr(live, "is_running", lambda: True)
+
+    test = AppTest.from_string(_CLEAN_SCRIPT, default_timeout=_TIMEOUT).run()
+
+    assert test.session_state.result[0] == "warning"
+    assert "live transcript is running" in test.session_state.result[1]
+    assert (uploads / "call.wav").exists()
+
+
 def test_clean_up_never_deletes_history_kept_inside_the_temp_folder(
     tmp_path, monkeypatch
 ):

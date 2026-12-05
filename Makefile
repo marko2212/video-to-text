@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help run sync sync-local lock upgrade upgrade-package lint format fix test check clean clean-venv reset
+.PHONY: help run sync sync-local sync-live lock upgrade upgrade-package lint format fix test check clean clean-venv reset
 
 # --isolated: a python outside .venv, so clean-venv can delete .venv on Windows
 # (a running .venv python cannot delete itself and left a broken venv behind).
@@ -12,12 +12,15 @@ PYTHON_NO_PROJECT := uv run --no-project --isolated python
 # before `reset` deletes .venv. `make sync EXTRAS=` drops it for that one call;
 # to drop it for good, also delete models/.
 EXTRAS := $(if $(wildcard .venv/Lib/site-packages/faster_whisper .venv/lib/python3*/site-packages/faster_whisper models/models--*),--extra local,)
+# The same for the `live` extra (the sound capture of the live transcript).
+EXTRAS += $(if $(wildcard .venv/Lib/site-packages/pyaudiowpatch),--extra live,)
 
 help:
 	@echo Available targets:
 	@echo   make run                         - Start Streamlit app
 	@echo   make sync                        - Install dependencies from uv.lock, keeping the offline engine if installed
 	@echo   make sync-local                  - Install dependencies plus the offline engine
+	@echo   make sync-live                   - Install dependencies plus the live transcript's sound capture
 	@echo   make lock                        - Refresh uv.lock without upgrading
 	@echo   make upgrade                     - Upgrade all deps to latest allowed versions
 	@echo   make upgrade-package PKG=openai  - Upgrade one package and sync
@@ -37,7 +40,10 @@ sync:
 	uv sync $(EXTRAS)
 
 sync-local:
-	uv sync --extra local
+	uv sync $(EXTRAS) --extra local
+
+sync-live:
+	uv sync $(EXTRAS) --extra live
 
 lock:
 	uv lock

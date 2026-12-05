@@ -1,6 +1,6 @@
 ---
 name: video-to-text
-description: Transcribe a recording (video or audio) with this repository's video-to-text app, from its command line - find the newest recording in a folder, say what it will cost, run the transcription, check that no speech was lost, read the transcript and report what was said. Use when the user asks to transcribe a recording, wants the text or subtitles of a meeting, a call or a voice message, or asks what was said in a recording that has no transcript yet.
+description: Transcribe a recording (video or audio) with this repository's video-to-text app, from its command line - find the newest recording in a folder, say what it will cost, run the transcription, check that no speech was lost, read the transcript and report what was said. Use when the user asks to transcribe a recording, wants the text or subtitles of a meeting, a call or a voice message, or asks what was said in a recording that has no transcript yet. Also for a live transcript of a meeting that is happening now - start it, read what was just said, answer a question from it, stop it.
 ---
 
 # video-to-text from Claude Code
@@ -31,6 +31,7 @@ The answer is one JSON object on standard output; progress goes to standard erro
 | `transcribe <recording>` | What Start does on the page; leaves `transcript_<recording name>.txt` beside the recording. |
 | `history [--name TEXT]` | The app's History entries, newest first (`row_id`, `recording`, `title`), without their text. |
 | `rename <old> <new>` | After you renamed or moved a recording, gives its History entries the new name (`--dry-run` first if unsure). |
+| `live` | A live transcript: listens to this computer's sound and writes out what is said until `live --stop` (see "A live transcript" below). |
 
 | `status` | Exit code | What to do |
 |---|---|---|
@@ -97,6 +98,54 @@ The answer is one JSON object on standard output; progress goes to standard erro
    sentences, what was agreed, and the next steps (who, what, by when, if it was said). Do
    not fill in what the transcript does not say. End with where the transcript is and what
    the run cost (`cost_usd`).
+
+## A live transcript
+
+For a meeting that is happening now. `live` listens to what this computer's speakers play
+(the call) and to its microphone, sends the speech to OpenAI's live model, and appends each
+finished stretch of speech to a text file, a second or two after it was said. It needs the
+`live` extra (README, "Live transcript"), Windows, and the key in `.env`.
+
+1. **Start it when the user asks**, in the background, because it runs until it is stopped:
+   `live --language sr --language en 2><a file for standard error>` (the languages the user
+   names; none lets the model recognise them; with `LIVE_LANGUAGES` in `.env` no option is
+   needed, and `--any-language` leaves that setting out for one session). `--keyword "<name>"`, repeated, for names and terms of the meeting if the user
+   gave any. Tell the user in one sentence that it is listening, where the text goes
+   (`live --status` → `session.transcript`), that it costs about $1 per hour of speech and
+   nothing in silence, and that the other side should be told.
+2. **While it runs**, `live --status` answers `running` with `session`: `state` (`starting`
+   for the first seconds, while it connects: no text yet), `transcript` (the file), `last`
+   (the last paragraph written), `tail` (the words of the stretch still being spoken),
+   `languages` and `delay` (what it was started with), `seconds_sent` and `cost_usd`. `connected: false` means the connection to OpenAI is away
+   and being opened again: tell the user, because what is said meanwhile is not
+   transcribed. A `⚠️` line in the file marks speech that is missing there (a lost
+   connection, a stretch that got no text): say so when an answer may depend on it. To answer "what did they just say" or "what do I
+   answer to that", read the transcript file: it is plain text, paragraphs parted by a blank line, each
+   with the time it began, and the newest is at the end (a stretch ends after a second
+   of quiet; a remark of one or two words within four seconds of its neighbour is added
+   to that paragraph instead of standing alone, so the last paragraph can still grow). Answer from it and from what
+   you know of the user's project; the speakers are not labelled, so say "they" only when
+   the content shows who spoke. Read the file again for every question: it grows.
+3. **Stop it when the user says so** (or the meeting is over): `live --stop`, then wait for
+   the background command to end and read its JSON: `stopped`, the `transcript` file,
+   `languages`, `delay`, `seconds_sent`, `cost_usd` (an estimate) and the `row_id` of its
+   History entry. Report
+   those. `transcript` is null when nothing was said.
+4. The live text is a draft. If the meeting was also recorded, offer the usual
+   transcription of the recording afterwards: that one has the checks for lost speech.
+
+| `status` | Exit code | What it means |
+|---|---|---|
+| `stopped`, `done` | 0 | The session ended (`done`: a `--from-file` recording played to its end). |
+| `running`, `idle` | 0 | `live --status`: a session is running, or none is (`session` then describes the last one). |
+| `stop_requested` | 0 | `live --stop` reached the running session; it finishes its last sentence and ends within seconds. |
+| `already_running`, `not_running` | 4 | A session is already running (one at a time: use it, or stop it first); nothing to stop. |
+| `failed` | 1 | `message` says why; `transcript` still holds what was written before. |
+
+Never start a live transcript on your own, and never leave one running after the user said
+the meeting is over: it listens to the room. `live --from-file <recording>` plays a
+recording at real speed instead of listening; that is for trying the engine, not for
+transcribing a recording (`transcribe` does that better and cheaper).
 
 ## Rules
 

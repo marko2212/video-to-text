@@ -51,7 +51,7 @@ _ACTIVE_DIRNAME = "active-runs"
 _MARKER_SUFFIX = ".run"
 
 
-def _try_lock(handle: IO[bytes]) -> bool:
+def try_lock(handle: IO[bytes]) -> bool:
     """Take an exclusive lock on an open marker without waiting.
 
     Args:
@@ -92,7 +92,7 @@ def _hold_marker() -> IO[bytes] | None:
     except OSError as exc:
         logger.warning("No marker for this run: %s", exc)
         return None
-    if not _try_lock(handle):
+    if not try_lock(handle):
         logger.warning("Could not lock %s", marker)
     return handle
 
@@ -127,7 +127,7 @@ def _run_in_another_process() -> bool:
         except OSError:
             continue  # removed meanwhile
         with handle:
-            if not _try_lock(handle):
+            if not try_lock(handle):
                 return True
         with suppress(OSError):
             marker.unlink(missing_ok=True)

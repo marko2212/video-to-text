@@ -34,10 +34,12 @@ from typing import Any, ClassVar
 
 import streamlit as st
 
+import ask
 import audio
 import checkpoints
 import db
 import frames
+import live
 import recordings
 import runs
 import titles
@@ -46,10 +48,12 @@ import usage
 import vision
 import waveform
 from config import (
+    ANSWER_MODELS,
     AUDIO_FORMATS,
     BROWSER_UNPLAYABLE_AUDIO,
     CHECKPOINT_MAX_AGE_DAYS,
     DEFAULT_FRAME_DETAIL,
+    DEFAULT_LIVE_DELAY,
     DEFAULT_LOCAL_MODEL,
     DEFAULT_TITLE_MODEL,
     DEFAULT_VERIFY_MODEL,
@@ -60,6 +64,11 @@ from config import (
     FRAME_MAX_INTERVAL_SECONDS,
     FRAME_MIN_INTERVAL_SECONDS,
     JOB_WATCHDOG_SECONDS,
+    LIVE_DELAYS,
+    LIVE_LANGUAGES,
+    LIVE_PAGE_REFRESH_SECONDS,
+    LIVE_PAGE_TEXT_HEIGHT,
+    LIVE_PRICE_PER_MINUTE,
     LOCAL_BATCH_SIZE,
     LOCAL_MODEL_SIZES_MB,
     LOCAL_MODELS,
@@ -87,6 +96,7 @@ from config import (
     VISION_MODELS,
     WORKING_COPY_MAX_AGE_HOURS,
     get_settings,
+    split_list,
 )
 from exceptions import AppError
 from logger import enable_file_log, get_logger
@@ -137,6 +147,14 @@ _SESSION_KEYS = (
     "uploader_generation",
     "delete_asked",
     "clean_asked",
+)
+# The Live tab's widgets whose values are kept while they are not drawn (the
+# start form while a session runs, and through the reruns of Start and Stop).
+_LIVE_WIDGET_KEYS = (
+    "live_languages",
+    "live_keywords",
+    "live_microphone",
+    "live_answer_model",
 )
 
 ProgressCallback = Callable[[dict[str, Any]], None]
@@ -283,7 +301,8 @@ def render_working_files(disabled: bool) -> None:
     st.subheader(":material/cleaning_services: Working files")
     size = checkpoints.working_files_size()
     st.caption(f"**{_format_size(size)}** in use." if size else "Nothing to clean.")
-    locked = disabled or checkpoints.any_active_run()
+    # A live transcript keeps its lock and status in temp/ as well.
+    locked = disabled or checkpoints.any_active_run() or live.is_running()
     if st.session_state.clean_asked:
         st.warning(
             "Delete all working files now? Saved parts of unfinished runs go too, "
@@ -316,7 +335,8 @@ def render_working_files(disabled: bool) -> None:
                 "extracted audio, transcripts and saved parts of unfinished runs. "
                 "History is kept. Asks once before it deletes. Uploads and "
                 "extracted audio older than a day are deleted anyway when the "
-                "page is opened. Unavailable while a transcription runs."
+                "page is opened. Unavailable while a transcription or a live "
+                "transcript runs."
             ),
         )
     message = st.session_state.get("clean_message")
@@ -343,25 +363,32 @@ _PREFERENCES: dict[str, tuple[list[str] | None, str]] = {
     "title_model": (TITLE_MODELS, DEFAULT_TITLE_MODEL),
     "source": (list(SOURCES), SOURCE_UPLOAD),
     "recordings_folder": (None, ""),
+    # The Live tab's: stored when a session starts, not when the widget
+    # changes, and before the first one they are what `.env` says (the caller
+    # gives that as the default).
+    "live_languages": (None, ""),
+    "live_delay": (list(LIVE_DELAYS), DEFAULT_LIVE_DELAY),
 }
 
 
-def _preference(key: str) -> str:
+def _preference(key: str, default: str | None = None) -> str:
     """Return a kept choice, loading the stored one when the session has none.
 
     Args:
         key: A key of ``_PREFERENCES``.
+        default: What to take when nothing is stored, instead of the key's
+            usual default (a value that comes from the settings).
 
     Returns:
         The value in session state; a stored value no longer offered (a model
         since removed) falls back to the default.
     """
-    options, default = _PREFERENCES[key]
+    options, usual = _PREFERENCES[key]
     value = st.session_state.get(key)
     if not isinstance(value, str) or (options is not None and value not in options):
         value = db.get_preferences().get(key)
         if value is None or (options is not None and value not in options):
-            value = default
+            value = usual if default is None else default
         st.session_state[key] = value
     return value
 
@@ -496,6 +523,16 @@ def clean_temp_files() -> None:
             "warning",
             "A transcription is running (possibly in another tab, or started "
             "from the command line) — clean up when it has finished.",
+        )
+        return
+    if live.is_running():
+        # Its lock, status and stop file are in temp/ too: on Windows the
+        # cleanup would stop halfway at the locked file, elsewhere it would
+        # take the running session's files from under it.
+        st.session_state.clean_message = (
+            "warning",
+            "A live transcript is running — stop it on the Live tab (or with "
+            "`live --stop`), then clean up.",
         )
         return
     settings = get_settings()
@@ -2796,6 +2833,405 @@ def _render_delete_question(record_id: int) -> None:
         )
 
 
+def _live_summary(status: dict[str, Any]) -> str:
+    """Say in one line how long a live session is, what it sent and what it cost."""
+    sent = (status.get("seconds_sent") or 0) / 60
+    cost = usage.format_usd(status.get("cost_usd") or 0, estimated=True)
+    return (
+        f"{_format_length(status.get('seconds') or 0)} · "
+        f"{sent:.1f} min of speech sent · {cost}"
+    )
+
+
+# The "Copy all" button over a live transcript. ``st.code`` has a copy button of
+# its own, but it sits at the top of the text and scrolls away with it, and the
+# box follows the newest text, so during a meeting it was out of reach unless
+# one scrolled all the way up (the owner's first real session, 2026-12-05).
+# This one stands outside the box. A component, because a Streamlit button
+# cannot reach the clipboard; it gets the text from Python, not from the page.
+_COPY_ALL_HTML = """
+<button type="button" title="Copy the whole transcript as it stands now">
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+       fill="none" stroke="currentColor" stroke-width="2"
+       stroke-linecap="round" stroke-linejoin="round">
+    <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+    <path d="M5 15V6a2 2 0 0 1 2-2h9"></path>
+  </svg>
+  <span aria-live="polite">Copy all</span>
+</button>
+"""
+_COPY_ALL_CSS = """
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.75rem;
+  font: inherit;
+  color: var(--st-text-color);
+  background: var(--st-background-color);
+  border: 1px solid var(--st-border-color);
+  border-radius: var(--st-button-radius, 0.5rem);
+  cursor: pointer;
+}
+button:hover {
+  color: var(--st-primary-color);
+  border-color: var(--st-primary-color);
+}
+button:focus-visible {
+  outline: 2px solid var(--st-primary-color);
+  outline-offset: 2px;
+}
+"""
+_COPY_ALL_JS = """
+function copyTheOldWay(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand("copy");
+  area.remove();
+  return done;
+}
+
+export default function (component) {
+  const { data, parentElement } = component;
+  const button = parentElement.querySelector("button");
+  const label = parentElement.querySelector("span");
+  // Called again each time the text grows: the click always copies the newest.
+  button.onclick = async () => {
+    let done = true;
+    try {
+      await navigator.clipboard.writeText(data);
+    } catch (error) {
+      done = copyTheOldWay(data);
+    }
+    label.textContent = done ? "Copied" : "Could not copy: select the text instead";
+    clearTimeout(button.backToLabel);
+    button.backToLabel = setTimeout(() => { label.textContent = "Copy all"; }, 2000);
+  };
+}
+"""
+
+
+def _copy_all_button(text: str) -> None:
+    """Draw the button that copies ``text`` whole, wherever its box is scrolled to."""
+    # Registered at each draw, not once at import: the registry belongs to the
+    # running server (a test that imports this module starts another one), and
+    # the same definition given again is neither an error nor a warning.
+    button = st.components.v2.component(
+        "live_copy_all", html=_COPY_ALL_HTML, css=_COPY_ALL_CSS, js=_COPY_ALL_JS
+    )
+    button(data=text, key="live_copy_all")
+
+
+def _live_text_box(text: str, copy: bool = True) -> None:
+    """Show a live transcript in a box that can be selected and copied whole.
+
+    ``st.code`` on purpose: its text node is updated in place when the
+    transcript grows, so a selection survives the redraw and widens with the
+    new text (measured, PROJECT.md §3). "Copy all" stands over the box, so it
+    is in reach wherever the box is scrolled to.
+
+    Args:
+        text: What to show.
+        copy: Offer "Copy all" (not for a line that stands in for no text).
+    """
+    # Without the blank line the file ends with, which would be copied too.
+    shown = text.rstrip()
+    if copy:
+        _copy_all_button(shown)
+    with st.container(height=LIVE_PAGE_TEXT_HEIGHT, border=True, autoscroll=True):
+        st.code(shown, language=None, wrap_lines=True)
+
+
+@st.fragment(run_every=LIVE_PAGE_REFRESH_SECONDS)
+def _live_running_view() -> None:
+    """Draw the session that is running; redraws itself while it runs."""
+    if not live.is_running():
+        # It ended by itself (its longest time, a failure): draw the tab anew.
+        st.rerun()
+    status = live.read_status() or {}
+    if status.get("state") == live.STATE_STARTING:
+        st.caption(":material/graphic_eq: Connecting to OpenAI…")
+    else:
+        st.caption(
+            f":material/graphic_eq: Listening since "
+            f"{status.get('started_at', '…')} · {_live_summary(status)}"
+        )
+    if status.get("connected") is False and status.get("state") == live.STATE_RUNNING:
+        st.warning(
+            "The connection to OpenAI is away; it is being opened again. What "
+            "is said meanwhile is not transcribed.",
+            icon=":material/wifi_off:",
+        )
+    text = live.read_text(status.get("transcript"))
+    _live_text_box(text or "Nothing has been said yet.", copy=bool(text.strip()))
+    if status.get("tail"):
+        # Words of the stretch still being spoken; they are not final yet.
+        st.text(f"… {status['tail']}")
+
+
+def _render_live_last(status: dict[str, Any]) -> None:
+    """Show the session that ended last: how it ended, and its transcript."""
+    state = status.get("state")
+    ended = {
+        live.STATE_DONE: "finished",
+        live.STATE_STOPPED: "stopped",
+        live.STATE_FAILED: "failed",
+    }.get(state, "ended without saying how")
+    st.markdown(
+        f"**The last session** · started {status.get('started_at', '?')} · {ended} · "
+        f"{_live_summary(status)}"
+    )
+    if status.get("message"):
+        (st.error if state == live.STATE_FAILED else st.caption)(status["message"])
+    text = live.read_text(status.get("transcript"))
+    if not text:
+        st.caption(
+            f"Its transcript is no longer at `{status['transcript']}`."
+            if status.get("transcript")
+            else "Nothing was said in it."
+        )
+        return
+    _live_text_box(text)
+    st.download_button(
+        "Download .txt",
+        data=text,
+        file_name=Path(status["transcript"]).name,
+        mime="text/plain",
+        icon=":material/download:",
+        key="live_download",
+    )
+    st.caption(f"The file: `{status['transcript']}`")
+
+
+def _render_live_start(disabled: bool) -> None:
+    """Draw the options of a new live session and its Start button."""
+    settings = get_settings()
+    key = resolve_openai_key()
+    with st.container(border=True):
+        st.markdown(
+            "Writes out what is said **while it is said**: what this computer's "
+            "speakers play (a call in any app) and what its microphone hears. "
+            "Select the text or copy it whole at any moment."
+        )
+        # Their first values through the session state, not `value=`: these
+        # keys are also kept alive by assignment (render_live_tab), and a
+        # widget given both draws a warning about it. The languages and the
+        # delay are those of the session started last from this page (the
+        # first real session ran with no language given, and part of it came
+        # out in other scripts); before the first one, `.env`'s.
+        _preference("live_languages", settings.live_languages)
+        _preference("live_delay", settings.live_delay)
+        st.session_state.setdefault("live_keywords", settings.live_keywords)
+        st.session_state.setdefault("live_microphone", True)
+        left, right = st.columns(2)
+        languages = left.text_input(
+            "Languages spoken",
+            key="live_languages",
+            placeholder="sr, en",
+            help="Language codes separated by commas, for example `sr, en`. "
+            "Left empty, the model recognises the language itself.",
+            disabled=disabled,
+        )
+        keywords = right.text_input(
+            "Names and terms to recognise",
+            key="live_keywords",
+            placeholder="Smart Scan, Teams",
+            help="Separated by commas: people, products, client names.",
+            disabled=disabled,
+        )
+        left, right = st.columns(2, vertical_alignment="bottom")
+        delay = left.selectbox(
+            "The model's delay",
+            options=list(LIVE_DELAYS),
+            key="live_delay",
+            help="How long the model waits for more of the sentence before it "
+            "writes a word: with a longer delay the words come later and, by "
+            "OpenAI's description, fewer of them are wrong. Where a paragraph "
+            "ends does not depend on it (that is the pause in the speech). "
+            "`low` is the only level the app has been tried with so far.",
+            disabled=disabled,
+        )
+        microphone = right.checkbox(
+            "Also listen to the microphone (your own voice)",
+            key="live_microphone",
+            disabled=disabled,
+        )
+        hourly = usage.format_usd(LIVE_PRICE_PER_MINUTE * 60, estimated=True)
+        st.caption(
+            f"{hourly} per hour of speech (OpenAI's live model); silence is not "
+            "sent and costs nothing. Tell the people in the call that it is "
+            "being transcribed."
+        )
+        if not key:
+            st.warning(
+                "The live transcript needs an OpenAI API key: add it in the "
+                "sidebar, or set `OPENAI_API_KEY` in a `.env` file."
+            )
+        started = st.button(
+            "Start",
+            type="primary",
+            icon=":material/graphic_eq:",
+            key="live_start",
+            disabled=disabled or not key,
+        )
+    if not started:
+        return
+    codes = [code.lower() for code in split_list(languages.replace(";", ","))]
+    unknown = [code for code in codes if code not in LIVE_LANGUAGES]
+    if unknown:
+        st.error(
+            f"The live model does not take {', '.join(unknown)}. It takes: "
+            f"{', '.join(LIVE_LANGUAGES)}."
+        )
+        return
+    with st.spinner("Starting to listen…"):
+        problem = live.start_process(
+            key, tuple(codes), tuple(split_list(keywords)), microphone, delay
+        )
+    if problem:
+        st.error(problem)
+        return
+    db.set_preference("live_languages", ", ".join(codes))
+    db.set_preference("live_delay", delay)
+    st.rerun()
+
+
+def _render_live_questions(transcript: str | None, disabled: bool) -> None:
+    """Draw the questions about a live transcript and their answers.
+
+    Nothing is sent until a question is asked; each answer comes from a chat
+    model that is given the transcript as it stands at that moment.
+
+    Args:
+        transcript: The file of the session the questions are about.
+        disabled: Lock the question box (a transcription is running).
+    """
+    if "live_chat" not in st.session_state:
+        st.session_state.live_chat = []
+        st.session_state.live_chat_cost = 0.0
+    if not transcript:
+        # No session to ask about just now (none yet, or one that said
+        # nothing). What was asked about the one before is kept: a status
+        # that could not be read for a moment must not wipe paid answers.
+        return
+    if st.session_state.get("live_chat_for") != transcript:
+        # Another session: its questions start empty.
+        st.session_state.live_chat_for = transcript
+        st.session_state.live_chat = []
+        st.session_state.live_chat_cost = 0.0
+    key = resolve_openai_key()
+    st.markdown("**Ask about the meeting so far**")
+    model = st.selectbox(
+        "Answers from",
+        ANSWER_MODELS,
+        key="live_answer_model",
+        disabled=disabled,
+        help="The model reads the transcript as it stands when you ask.",
+    )
+    chat: list[dict[str, str]] = st.session_state.live_chat
+    for message in chat:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    question = st.chat_input(
+        "What did they just ask? What was agreed about the price?",
+        key="live_question",
+        disabled=disabled or not key,
+    )
+    if question:
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            said = live.read_text(transcript)
+            if not said.strip():
+                # Nothing to answer from: no request is paid for.
+                st.info("Nothing has been said yet; ask again when there is text.")
+            else:
+                _answer_live_question(said, question, key, model, chat)
+    if st.session_state.live_chat_cost:
+        spent = usage.format_usd(st.session_state.live_chat_cost)
+        st.caption(f"Answers so far: {spent}")
+
+
+def _answer_live_question(
+    said: str, question: str, key: str, model: str, chat: list[dict[str, str]]
+) -> None:
+    """Ask the model one question about a live transcript and show its answer.
+
+    The answer and its cost are put into the session state before anything
+    is drawn: a click on the page while the answer was on its way stops this
+    script at its next drawing call, and a paid answer must not be lost to it.
+
+    Args:
+        said: The transcript as it stands.
+        question: What the user asked.
+        key: The OpenAI key.
+        model: The chat model chosen.
+        chat: The session's questions and answers so far; extended in place.
+    """
+    reply = problem = ""
+    try:
+        with st.spinner("Reading the transcript…"):
+            reply, record = ask.answer(said, question, key, model, list(chat))
+            chat += [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": reply},
+            ]
+            st.session_state.live_chat_cost += record.get("cost_usd") or 0.0
+    except AppError as exc:
+        record = getattr(exc, "usage_record", None) or {}
+        st.session_state.live_chat_cost += record.get("cost_usd") or 0.0
+        problem = str(exc)
+    if problem:
+        st.error(problem)
+    else:
+        st.markdown(reply)
+
+
+def render_live_tab(disabled: bool = False) -> None:
+    """Render the Live tab: a transcript that grows while a meeting runs.
+
+    The session itself is another process (:func:`live.start_process`), so it
+    goes on through reruns of this page, a closed tab, and a transcription
+    running in the other tab; this tab only shows its file and its status.
+
+    Args:
+        disabled: Lock the controls (a transcription is running on this page).
+    """
+    st.subheader(":material/graphic_eq: Live transcript")
+    # A widget that is not drawn in a run loses its state, and this tab draws
+    # either the start form or the running session, and reruns from its middle
+    # after Start and Stop: without this, Stop reset the chosen answer model
+    # and the languages typed into the form. Assigning a key to itself keeps it.
+    for name in _LIVE_WIDGET_KEYS:
+        if name in st.session_state:
+            st.session_state[name] = st.session_state[name]
+    if st.session_state.pop("live_still_finishing", False):
+        st.info("The session is still finishing its last words; the page follows it.")
+    status = live.read_status()
+    if live.is_running():
+        if st.button(
+            "Stop",
+            type="primary",
+            icon=":material/stop_circle:",
+            key="live_stop",
+            disabled=disabled,
+        ):
+            with st.spinner("Finishing the last words…"):
+                st.session_state.live_still_finishing = not live.stop_and_wait()
+            st.rerun()
+        _live_running_view()
+    else:
+        _render_live_start(disabled)
+        if status:
+            _render_live_last(status)
+    _render_live_questions((status or {}).get("transcript") or None, disabled)
+
+
 def init_session_state() -> None:
     """Initialise the session-state keys used across reruns."""
     for key in _SESSION_KEYS:
@@ -2843,13 +3279,21 @@ def main() -> None:
         # reads as a missing file; say what is missing before anything is tried.
         st.error(audio.missing_tools_message(missing))
 
-    tab_transcribe, tab_history = st.tabs(
-        [":material/mic: Transcribe", ":material/history: History"]
-    )
+    labels = [":material/mic: Transcribe", ":material/history: History"]
+    # A live transcript listens to the sound of the computer the app runs on
+    # and spends its key: like the folder source, it is offered only where the
+    # page can be opened from that computer alone.
+    live_offered = _local_files_allowed()
+    if live_offered:
+        labels.append(":material/graphic_eq: Live")
+    tab_transcribe, tab_history, *more_tabs = st.tabs(labels)
     with tab_transcribe:
         job_area, params = render_transcribe_tab()
     with tab_history:
         render_history_tab()
+    if live_offered:
+        with more_tabs[0]:
+            render_live_tab(disabled=running)
     with st.sidebar:
         render_working_files(disabled=running)
 

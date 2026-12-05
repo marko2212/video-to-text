@@ -137,3 +137,5 @@ data/transcriptions.db-*
 # Application log and the kept parts of finished runs (transcript text)
 data/logs/
 data/runs/
+# Live transcripts (what was said in meetings)
+data/live/

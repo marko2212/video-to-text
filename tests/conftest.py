@@ -27,6 +27,14 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("SERBIAN_LATIN", "true")
     monkeypatch.delenv("LOCAL_FILL", raising=False)
     monkeypatch.delenv("LOCAL_FILL_MODEL", raising=False)
+    for name in (
+        "LIVE_LANGUAGES",
+        "LIVE_DELAY",
+        "LIVE_KEYWORDS",
+        "LIVE_PROMPT",
+        "LIVE_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     config.get_settings.cache_clear()
     yield

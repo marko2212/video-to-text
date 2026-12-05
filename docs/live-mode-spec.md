@@ -1,0 +1,519 @@
+# Live transcript mode: plan and specification
+
+*Started 2026-12-04 (Friday) 23:19, personal laptop. The owner's order that evening: "document
+everything, make a plan and a specification, then build it and do not stop until it is
+finished; test freely; I am going to sleep". This file is the plan, the specification and
+the running state of that work. **Read "Status" first**; it is updated after every step, so
+a session that lost its memory (a compacted context, a new session) continues from it.*
+
+Why this mode, what else exists and what was measured before any code:
+[live-assistant-research-2026-12-04.md](live-assistant-research-2026-12-04.md).
+
+---
+
+## Status
+
+Legend: `[x]` done and checked as described, `[~]` in progress, `[ ]` not started.
+
+- [x] **P0. The probe** (2026-12-04 23:15): OpenAI's live model accepts Serbian (§2).
+- [x] **M1. The engine and the command** — `live.py`, `cli.py live`, tests, real requests
+      (23:34; README and the skill follow in M4).
+- [x] **M2. The Live page** — a tab in the Streamlit app: start, stop, the growing text, copy
+      (23:44, tests and a browser).
+- [x] **M3. Ask about the meeting so far** — a chat under the live text, cost shown (23:44).
+- [x] **M4. A finished session in History**, the Claude skill, README, PROJECT.md (23:51).
+- [x] **M5. Review** — an independent read of the new code, fixes, `make check`, the
+      no-ffmpeg test run. Stopped at 00:00 on 2026-12-05 by the usage limit with the
+      review started; resumed at 10:28 and finished at 11:15: §5 lists the findings and
+      what was done about each; 641 tests, 40 bugs put back and caught, a real session
+      and the tab in a browser on the reworked engine.
+
+Committed on the owner's word on 2026-12-05 (20:08), not pushed.
+
+**What is left is the owner's** (PROJECT.md §5, "The first real use of the live
+transcript"): sound really played while somebody speaks, a real call, real Serbian
+speech. §3 below is the plan as it was written on 2026-12-04; where the review changed
+it, §5 says how and PROJECT.md §3 "Live transcript" says why.
+
+**Log of the work** (newest first; one line per step, with the clock time read from the
+clock):
+
+- 2026-12-05 19:59 **Fuller paragraphs, and a tab that remembers.** From the numbers of
+  that first session: the pause that ends a turn is 1 s (was 0.7 s), and a turn of one or
+  two words within four seconds of its neighbour shares its paragraph (after it, or ahead
+  of what follows). The file's blank line now comes ahead of a paragraph, so the last one
+  can grow and the file is still only appended to. The Live tab keeps the languages and
+  the delay of the last start and offers the delay; status and answer say `delay`. 656
+  tests, 27 of 27 bugs put back were caught; no session has run with it yet. Why each
+  number: PROJECT.md §3 Live transcript.
+- 2026-12-05 18:38 **The owner's first real session (18:18, 4:35, a call in English) and
+  "Copy all".** He found that it works and asked for a copy button that does not scroll
+  away with the text: `app._copy_all_button`, an inline component over the box (PROJECT.md
+  §3 Live transcript says why it is one, and why it is registered at each draw). Built in
+  a copy of the tree while his app ran from this one; tried in a browser on a pretend
+  session; 642 tests, with and without ffmpeg. What his session showed (counts only) and what it
+  leaves open: PROJECT.md §5. Open from it: languages left empty gave words in other
+  scripts; many one-word paragraphs.
+- 2026-12-05 12:06 **State handed over before the session's context is compacted** (the
+  owner asked for it). Nothing is running and nothing of the build is half done.
+  *Waiting for the owner:* (1) his word to commit; (2) the first real use (PROJECT.md §5).
+  *For whoever commits:* the working tree has 18 changed and 7 new files, all of this
+  build, **except that `docs/PROJECT.md` also carries edits of an earlier session dated
+  2026-11-25 that were never committed**; they go in with it unless the owner says
+  otherwise (ask). The repo's rules: Conventional Commits, no AI trailer, README and the
+  skill in the same commit as the command line; before a push the run without ffmpeg. A
+  split that fits: `feat(live): live transcript of a meeting` (code, tests, `pyproject.toml`,
+  `uv.lock`, `Makefile`, `.env.example`, `.gitignore`, README, the skill, `CLAUDE.md`), then
+  `docs: live transcript research, plan and review` (the three documents). *Kept outside
+  the repo,* because the session's scratch folder does not last: the mutation script, the
+  synthetic clips and the helper scripts of the checks, with a README, in the workspace
+  under `research_notes/Live review 2026-12-05/`. *Also done outside the repo, committed
+  and pushed:* the owner's personal skill (section "Transkript uživo"), a lesson in his
+  playbook for Claude tools (a job left overnight also stops on the usage limit), a line
+  in his examples file.
+- 2026-12-05 11:15 **M5 closed.** After the fixes: (a) each of 40 bugs put back, one
+  at a time, in a copy of the code (`mutate.py`, kept in the workspace under
+  `research_notes/Live review 2026-12-05/`): 40 caught, none missed; two tests were
+  added for it (Stop behind a turn without text, an event that cannot be handled). (b)
+  Real API, scratch folders, about $0.03: the one-minute English clip (status from
+  another process `running`/`connected`, a second start `already_running`, `--stop`: 8
+  paragraphs, $0.0068 for 24 s sent); closing a session took about four seconds, so
+  `LIVE_CLOSE_TIMEOUT_SECONDS` 1 was added (the Serbian clip then ran 27.1 s for 23.95 s
+  of sound, 28 before); the Serbian text as at 23:58, the switch back from English now
+  "emailing neko pitanje"; `--quiet` kept the text off standard error. (c) The capture
+  source on this laptop's devices, numbers only, a two-second stall in the reading:
+  speakers alone 6.80 s of sound in 7.21 s, with the microphone 6.50 s in 7.13 s (the
+  difference is the devices' set-up), pieces of 100 to 200 ms and one of 2,000 ms for
+  the stall, no silence made up; loudness 0 at the silent speakers, 1 to 79 at the
+  microphone. (d) The tab in the browser pane on the isolated copy (port 8765): a
+  command-line session shown growing (233 → 664 → 825 characters), a question answered
+  by `gpt-5.4-nano` ("Budžet je 42.000 evra.", under $0.0001), Stop (the model
+  stayed nano, the questions stayed, Download offered); Start from the page with
+  `SR; en` and the microphone off: "Listening since …" in four seconds, `languages`
+  `sr`, `en` in its status, 1.4 s of some system sound sent ($0.0004, no text), Stop,
+  "Nothing was said in it.", the fields as typed. (e) `make check`: 641 passed; without
+  ffmpeg on the path: 641 passed. Documents brought in line (README, the skill,
+  PROJECT.md §3, §4, §5 and its journal, this file). The preview server is stopped and
+  its entry is out of the workspace's `.claude/launch.json` again; no session, no
+  ffmpeg left running.
+- 2026-12-05 10:59 **The review's findings are fixed in the code, with tests** (§5 lists
+  them; each was re-read in the code first). `live.py`: the room's level from the quiet
+  end of the last 10 s (`LIVE_NOISE_FACTOR` 3 → 2, `LIVE_NOISE_WINDOW_MS`,
+  `LIVE_NOISE_WARMUP_MS`), `PauseDetector.skip`; `_Aligner` (the two devices mixed by what
+  each delivered; no silence made up after a stall); `LiveTranscript` (`settle`, late
+  texts, `⚠️` notes not counted as paragraphs, lines the file refused tried again, a
+  failing listener dropped, `commit_refused`); a reader thread that survives an event it
+  cannot handle; reconnecting without blocking the loop (growing waits to 15 s, one `⚠️`
+  per outage, give up after 10 minutes, `connected` in the status); the renewal opens the
+  new session before closing the old; state `starting` and a `failed` status when the
+  start fails; the final status and the deletions tried again against a reader; an
+  unexpected exception ends the session as `failed` with its text; the lock tried for
+  half a second; the key out of `repr`; `start_process` (`--option=value`,
+  `--any-language`, `--no-keywords`, `--quiet`, the key as `LIVE_API_KEY`, a child that
+  never took the lock is killed). `cli.py`: those three options, the handed-over key.
+  `config.py`: the new constants, `LIVE_LANGUAGES`/`LIVE_DELAY` read with capitals,
+  spaces and semicolons, `live_api_key`. `ask.py`: one retry and 45 s, the cut at a whole
+  paragraph. `app.py`: cleanup refused while a session runs, "Connecting…" and "the
+  connection is away" on the tab, answers saved before anything is drawn, an unreadable
+  status no longer wipes them, no request over an empty transcript, the tab's widgets keep
+  their values through Start and Stop, a moved transcript is said to be gone. `Makefile`:
+  `sync-local` keeps the `live` extra. Tests: 639 pass (595 before), the engine's 62 five
+  times in a row; lint clean. Still to do: mutation checks of the new tests, a real
+  session on the reworked engine, the documents (§5 "Documents"), `make check`, the run
+  without ffmpeg.
+- 2026-12-05 10:28 Resumed on the owner's word ("kreni ponovo ... završi sve"). The two
+  reviewers continue from where they were stopped; nothing else changed overnight (24
+  changed or new files, port 8765 free, the scratch folders as left).
+- 2026-12-05 00:00 **Stopped by the usage limit.** Reviewers stopped before returning
+  anything; the preview server of the isolated copy stopped, its `live-isolated` entry
+  taken out of the workspace's `.claude/launch.json`.
+- 23:58 **Serbian, on synthetic speech.** No Serbian voice is installed on this laptop,
+  so a 24-second clip was made with OpenAI's speech synthesis (`gpt-4o-mini-tts`, five
+  Serbian sentences with a date, an amount and two names, one English sentence in the
+  middle) and played through `live --from-file` twice on scratch folders: with
+  `--language sr --language en` and with no language named. Both runs: 24 s sent, 2
+  paragraphs, about $0.007 each (the clip about a cent). The Serbian came back **in
+  Latin script with its diacritics and with every word right** ("petnaesti decembar",
+  "dvanaest hiljada evra", "Milica će do četvrtka završiti testiranje"), the English
+  sentence right, and **one error at the switch back from English to Serbian inside one
+  stretch of speech**: "Ima li neko pitanje" came out as "Email ineko pitanje" (named
+  languages) and "Email  neko pitanje" (none named). Naming the languages changed
+  nothing else. This is a clean synthetic voice: a real meeting is still unmeasured.
+  Seen in the session's standard error on this laptop: Python's warning "Bad
+  certificate in Windows certificate store" when the WebSocket's TLS context loads the
+  system store (one broken certificate on this machine; the connection is not
+  affected). `pyproject.toml`: the comment on `audioop-lts` now says that `live.py`
+  needs it too on Python 3.13 (this machine runs 3.13.7; the module left the standard
+  library there).
+- 23:55 The whole suite with ffmpeg taken off the path, as on the build server: 595
+  passed. Two independent reviewers are reading the new code (one: `live.py`, the
+  command, the locks; the other: the Live tab, `ask.py`, settings, and every statement
+  of README, the skill and PROJECT.md against the code). Their findings land in
+  the scratchpad (`review-a/findings.md`, `review-b/findings.md`) and, once checked,
+  here. Still open after them: fixes, the last `make check`, the preview server of the
+  isolated copy (port 8765) stopped and its entry taken out of the workspace's
+  `.claude/launch.json`.
+- 23:51 **M4 documents.** README (a feature line, the section "Live transcript", the
+  `live` row and its statuses in "Command line", the `LIVE_*` settings), `.env.example`,
+  the repository's Claude skill (section "A live transcript"), `docs/PROJECT.md` (§1,
+  §2 modules and flow, §3 "Live transcript" with the reasons, §4, §5 "The first real
+  use", P5 leftovers, the journal), `CLAUDE.md` (`live.py` is Streamlit-free and a
+  session is its own process; `make sync-live`), the `live_*` settings in the `Settings`
+  docstring. Lint clean.
+- 23:47 **History.** A session that wrote text gets a History row when it ends
+  (`live.save_to_history`: named after the transcript file, model `gpt-live-transcribe`,
+  the session's length, the estimated cost in the shape a run's cost is saved in);
+  `live --no-history` skips it; the result carries `row_id`. `make check` green, 595
+  tests. A heredoc broke two test strings on the way (the known backslash trap); scripts
+  are written with the Write tool from here on. Next: README, the skills, PROJECT.md,
+  then the review.
+- 23:44 **M2 and M3 work, in tests and in a browser.** `app.py`: a third tab, "Live",
+  offered only where the folder source is (local files allowed and the server on
+  loopback: an existing test caught that a hosted copy must not listen to its server);
+  Start (languages, names and terms, microphone on or off) starts `cli.py live` as its own
+  process through `live.start_process`; the running session is drawn by a fragment every
+  second (`st.code` in a 420 px box that follows the newest text, the unfinished tail
+  under it, time, minutes sent, cost); Stop; the last session with Download. `ask.py` and
+  the question box under the transcript (`gpt-5.4-mini` by default, cost shown).
+  New tests: `tests/test_app_live.py` (15), `tests/test_ask.py` (6); `make check` green,
+  593 tests. Checked in the browser pane on a copy of the app with scratch folders
+  (port 8765, `run_isolated.py` in the scratchpad), real API, about $0.015: a one-minute
+  session started from the command line appeared on the tab; in 9 s the box went from 4
+  to 7 paragraphs while a whole-block selection stayed and widened (181 to 342
+  characters, the same DOM node, copy button there); Stop on the page ended it (11
+  paragraphs, Download, the question box); a question in Serbian about the English text
+  was answered in Serbian and correctly ("Budžet je 42.000 eura, a sastanak počinje u
+  9:30."), $0.0003; Start on the page (microphone off, silent speakers) started a session
+  in 3 s, Stop ended it, "Nothing was said in it.", no file left. `data/live/` added to
+  `.gitignore`. The real `data/` was not touched. Next: M4 (History, README, skill).
+- 23:34 **M1 works end to end.** `cli.py live` added (start, `--stop`, `--status`, options
+  over the `LIVE_*` settings, Ctrl+C and Ctrl+Break end it cleanly). Tests: `tests/test_live.py`
+  (35) and nine more in `tests/test_cli.py`; `make check` green, 571 tests then, 572 now.
+  Checked against the real API with scratch `DATA_DIR`/`TEMP_DIR`/`UPLOAD_DIR`, about
+  $0.01 in all: (a) the 10 s English clip through `--from-file`: three paragraphs with
+  times, the right words, `seconds_sent` 10.0, $0.0028; (b) the capture source on this
+  laptop: speakers and microphone open, 4.00 s of sound in 4.16 s, silence is loudness 0
+  (speakers) and 1 to 3 (microphone), nothing sent; a real 9-second session on the silent
+  speakers: opened, sent 0 s, cost $0, stopped by `--max-minutes`; (c) a one-minute clip
+  running in one process, `live --status` from another (running, 2 paragraphs, the
+  unfinished tail), a second `live` refused (`already_running`), `live --stop`: the
+  session finished its open turn, wrote 5 paragraphs, freed the lock. A session in which
+  nothing is said leaves no file. Not checked: sound really played through the speakers
+  (the house is asleep), a real voice at the microphone, Serbian speech.
+  Next: M2, the page.
+- 23:27 `live.py` written (pause detector, mixer, capture and file sources, the session,
+  the transcript writer, lock, status and stop files, `run`); lint clean, imports. Constants
+  and settings in `config.py`, `LiveError`, `checkpoints.try_lock` made public,
+  `websockets` 17.4 and the `live` extra (PyAudioWPatch 0.2.12.9) in `pyproject.toml`,
+  `uv.lock` and the Makefile (`make sync-live`); installed, the offline engine kept. On
+  this laptop: one output (Realtek speakers) and a microphone array, both 48 kHz stereo;
+  loopback and microphone streams opened and delivered 3.00 s of frames in 3 s. Next: tests.
+- 23:19 Plan and specification written (this file). Keep-awake requested for the session.
+- 23:15 Probe run against the real API, about $0.004 (§2).
+
+---
+
+## 1. What is being built
+
+**The owner's requirement** (his words, 2026-12-04, summarised): during a meeting the tool
+writes out everything that is said, live; he can select all of it and copy it into any AI
+chat at any moment; only the sound matters, not the screen; OpenAI's live model is fine even
+at its price; a chat inside the tool over the transcript so far is nice to have.
+
+**In scope**
+
+| # | Deliverable | Milestone |
+|---|---|---|
+| 1 | Sound of the meeting (what the speakers play, plus the microphone) captured on Windows without OBS, a virtual cable or a bot | M1 |
+| 2 | That sound streamed to `gpt-live-transcribe`; text within about a second of the speech | M1 |
+| 3 | The final text appended, with times, to a plain text file while the session runs | M1 |
+| 4 | `cli.py live`: start, `--stop`, `--status`; one JSON object at the end; the same contract Claude Code already drives | M1 |
+| 5 | A recording played at real speed as the source, for tests and for trying the engine on known audio | M1 |
+| 6 | A "Live" tab on the page: Start, Stop, the growing transcript in a block that keeps the selection and has a copy button, minutes and cost so far | M2 |
+| 7 | A question box under it: the answer comes from a chat model that is given the transcript so far; its cost is shown on the tab (it lives in the browser session only) | M3 |
+| 8 | A finished session saved to History (text, minutes, cost), if History takes it without changes to its other rows | M4 |
+| 9 | README, the Claude skill, PROJECT.md | M4 |
+
+**Out of scope for this build** (each is written down, none is started):
+a window hidden from screen sharing (the owner: not needed now; measured possible from
+Python, research §9); a second engine (Soniox); "me" and "them" as separate lines (it needs
+two sessions and doubles the price); reading the screen; a desktop package.
+
+---
+
+## 2. Facts verified before coding
+
+**The probe, 2026-12-04 23:15** — a scratch script outside the repo, the real key read
+in-process and never printed, a 10-second synthetic English clip (Windows speech synthesis);
+about 13 seconds of audio billed, roughly $0.004.
+
+- Connection: `wss://api.openai.com/v1/realtime?intent=transcription`, header
+  `Authorization: Bearer <key>`. The first event is `session.created`; **its default
+  `turn_detection` is `server_vad`**, so the `session.update` below is required.
+- `session.update` that the API accepted (answered with `session.updated`):
+
+  ```json
+  {"type": "session.update",
+   "session": {"type": "transcription",
+     "audio": {"input": {
+       "format": {"type": "audio/pcm", "rate": 24000},
+       "transcription": {"model": "gpt-live-transcribe",
+                         "languages": ["sr", "en"], "delay": "low",
+                         "prompt": "...", "keywords": ["..."]},
+       "turn_detection": null}}}}
+  ```
+
+- **Serbian is supported.** `languages: ["sr"]`, `["mk"]`, `["hr"]`, `["bs"]`,
+  `["sr", "en"]` and the three-letter `["srp"]` were all accepted. An invalid code is
+  refused with `invalid_value`, and the refusal lists what is supported: `af ar az be bg bs
+  ca cs cy da de el en es et fa fi fr gl he hi hr hu hy id is it iw ja kk kn ko lt lv mi mk mr
+  ms ne nl no pl pt ro ru sk sl sr sv sw ta th tl tr uk ur vi zh` (58 codes). How *well* it
+  hears Serbian is not known: that needs real Serbian speech.
+- `delay`, `prompt` and `keywords` are accepted on `gpt-live-transcribe` (the API reference
+  says `delay` is only for another model; the guide and the API itself disagree with it).
+- Audio goes up as `{"type": "input_audio_buffer.append", "audio": <base64 PCM16 mono
+  24 kHz>}`, in pieces of 200 ms (9,600 bytes).
+- Text comes back as `conversation.item.input_audio_transcription.delta` (`item_id`,
+  `delta`), **one word at a time, 0.4 to 0.8 s after the word was spoken**, while audio is
+  still being sent.
+- `{"type": "input_audio_buffer.commit"}` ends a turn: `input_audio_buffer.committed`
+  (`item_id`, `previous_item_id`) follows at once, and
+  `conversation.item.input_audio_transcription.completed` (`item_id`, `transcript`) about
+  0.6 s later with the whole turn. The deltas before the commit carry the same `item_id`.
+- A commit with less than 100 ms of audio is refused: error code
+  `input_audio_buffer_commit_empty`.
+- The app must decide where a turn ends: the live model has no server-side turn detection
+  (OpenAI's guide: "Use client-side VAD to detect the end of speech").
+- Price $0.017 per minute of audio sent; a Realtime session lasts at most 60 minutes
+  (OpenAI's Realtime guide), so a long meeting needs a reconnect.
+
+**The environment, same evening:** `websockets` is not installed (tornado is, through
+Streamlit); numpy and `audioop` (the `audioop-lts` backport) are; PyAudioWPatch is not;
+GNU Make 4.4.1 and uv 0.8.13 are available; the owner's app was not running (nothing on
+port 8501), so edits reload nothing.
+
+**PyAudioWPatch** (README and example read 2026-12-04): a PyAudio fork for Windows whose
+WASAPI output devices appear again as input ("loopback") devices;
+`get_default_wasapi_loopback()` returns the one of the default speakers; a stream is opened
+with the device's own channel count and sample rate and a callback that receives raw
+frames.
+
+---
+
+## 3. Design
+
+```
+ speakers (WASAPI loopback) ─┐
+                             ├─ mix, mono 24 kHz, 200 ms pieces ─┐
+ microphone ─────────────────┘                                   │
+ or: a recording through ffmpeg at real speed ───────────────────┤
+                                                                 ▼
+                                   pause detector (loudness per 100 ms)
+                                     speech → send, quiet → hold back
+                                     pause or longest turn → commit
+                                                                 ▼
+                              OpenAI live session (one WebSocket)
+                                deltas → the unfinished tail
+                                completed → a final line, in commit order
+                                                                 ▼
+        data/live/live <date time>.txt  ← "(M:SS) text" paragraphs, appended
+        temp/live/status.json           ← minutes, cost, last line, tail (for the page)
+        temp/live/session.lock          ← held and locked while a session runs
+        temp/live/stop                  ← written by `live --stop` or the page's Stop
+```
+
+### 3.1 Modules
+
+| File | Role |
+|---|---|
+| `live.py` (new) | Everything above, UI-free and Streamlit-free: the pause detector, the mixer, the two sources, the session with OpenAI, the transcript writer, the session's status and stop files, `run()` |
+| `ask.py` (new, M3) | One chat request that answers a question from a transcript; returns the text and a usage record |
+| `cli.py` | The `live` command |
+| `config.py` | Every constant of the above; settings `LIVE_LANGUAGES`, `LIVE_DELAY`, `LIVE_KEYWORDS`, `LIVE_PROMPT` |
+| `exceptions.py` | `LiveError` |
+| `app.py` | UI only: the Live tab, which starts `cli.py live` as its own process and reads the status and the transcript file |
+| `pyproject.toml` | `websockets` as a dependency; PyAudioWPatch as the optional extra `live` (Windows) |
+
+The live session is **its own process** whoever starts it (the owner, Claude Code, the
+page). The page does not run it in a thread: Streamlit reruns and reloads its script, and a
+meeting must survive a closed browser tab.
+
+### 3.2 The pause detector
+
+Works on 100 ms frames of the mixed PCM. A frame is *loud* when its RMS is at or above
+`max(LIVE_SILENCE_RMS, 3 × the running level of quiet frames)`.
+
+- **Idle** (no turn open): quiet frames are kept in a short pre-roll (400 ms) and not sent;
+  a loud frame opens a turn, and the pre-roll goes up before it, so the first syllable is
+  not cut.
+- **In a turn**: every frame is sent. The turn is committed when the quiet at its end
+  reaches 1000 ms (700 ms until 2026-12-05); once the turn is 15 s long, 300 ms of
+  quiet is enough; at 30 s it is committed wherever it stands. The commit carries the
+  moment the turn's speech ended, which the transcript uses to tell how close two
+  turns are (a turn of one or two words within four seconds of its neighbour shares
+  its paragraph: PROJECT.md §3 Live transcript).
+- A turn with less than 300 ms of loud frames in all (a click, a cough) is not committed:
+  `input_audio_buffer.clear` drops it.
+- Silence is never sent, so a session left running in a silent room costs nothing.
+
+### 3.3 The transcript
+
+- A turn's time is the moment its first loud frame was heard, counted from the session's
+  start; written as the app writes it elsewhere: `(M:SS)` or `(H:MM:SS)`.
+- `completed` events of different turns may arrive out of order; lines are written in the
+  order of the commits (`item_id`), a turn waiting at most 30 s for an earlier one.
+- One paragraph per turn, a blank line between paragraphs, UTF-8. An empty answer writes
+  nothing.
+- With `SERBIAN_LATIN=true`, Serbian Cyrillic is rewritten in Latin, as in recorded
+  transcripts.
+- A lost connection writes a `⚠️` line with the time and reconnects (up to 5 times in a
+  row, waiting longer each time); a reconnect before the 60-minute cap is made between
+  turns and writes nothing.
+
+### 3.4 The command
+
+```
+cli.py live                       # capture this computer's sound until stopped
+        [--from-file RECORDING]   # instead: play a recording at real speed
+        [--language CODE ...]     # e.g. --language sr --language en (default: LIVE_LANGUAGES)
+        [--keyword TERM ...] [--prompt TEXT] [--delay minimal|low|medium|high|xhigh]
+        [--no-microphone]         # only what the speakers play
+        [--out FILE]              # default: data/live/live <date time>.txt
+        [--max-minutes N]         # stop by itself after N minutes (default 240)
+cli.py live --stop                # ask the running session to finish
+cli.py live --status              # is one running, where is its text, minutes, cost
+```
+
+- Progress (standard error): one line per final paragraph, so a terminal shows the text.
+- Result (standard output), one JSON object: `status` (`done`, `stopped`, `failed`,
+  `running`, `idle`, `stop_requested`, `not_running`), `transcript`, `source`, `model`,
+  `languages`, `started_at`, `seconds`, `seconds_sent`, `paragraphs`, `cost_usd`,
+  `cost_estimated`, `row_id`, `message` (as built; `--no-history` leaves `row_id` null,
+  and a start while a session runs answers `already_running`, exit code 4).
+- Exit codes as the other commands: 0 done, 1 failed, 4 not started (a session is already
+  running; nothing to stop).
+- One live session at a time on a computer.
+
+### 3.5 The page (M2, M3)
+
+- A third tab, "Live". Idle: the options (languages, microphone on or off) and Start.
+  Running: Stop, the time, minutes sent, cost so far, and the transcript in `st.code`
+  inside a fragment redrawn every second (measured: the selection survives and grows; it
+  has a copy button), with the unfinished tail under it.
+- Under the transcript: `st.chat_input`. A question is answered by a chat model
+  (`gpt-5.4-mini` by default) that receives the transcript so far and the earlier questions
+  of this session; the answer and its cost are shown; nothing is sent until a question is
+  asked.
+- The session goes on while a recording is being transcribed on the page (they are
+  separate processes); the tab's view of it stands still and its controls wait until
+  that run ends, because the page's script is busy with it.
+
+### 3.6 Money
+
+- Sent audio × $0.017 a minute, shown as an estimate (`≈`) because OpenAI reports no usage
+  for a live session. A meeting hour in which someone speaks all the time is about $1.02.
+- `--max-minutes` (240 by default) bounds a forgotten session at about $4; silence costs
+  nothing.
+- Tests in this build that reach the real API: short synthetic clips, a few cents in all;
+  each is listed in the log above with its cost.
+
+---
+
+## 4. How it is checked
+
+- `tests/test_live.py` and `tests/test_ask.py`, without network, ffmpeg or a sound card:
+  the pause detector on made-up audio; the mixer; lines written in commit order; the
+  session's messages against a fake socket; `run()` end to end with a fake source and a
+  fake socket; the command's answers.
+- `make check` (ruff, format, the whole suite) after every milestone, and the run without
+  ffmpeg on PATH that CI needs (repo CLAUDE.md).
+- A real session per milestone, with scratch `DATA_DIR`, `TEMP_DIR` and `UPLOAD_DIR`: a
+  synthetic clip through `--from-file`; the capture source opened on this laptop's own
+  devices without playing anything aloud (the owner and his family are asleep).
+- The page in the browser pane, on a copy of the app started with scratch folders.
+
+**What cannot be checked tonight, and stays for the owner's first try:** a real Teams call;
+his own voice through his microphone and headset; Serbian speech (no Serbian voice is
+installed for synthesis; a clip made by a speech model is the nearest substitute).
+
+---
+
+## 5. The review of 2026-12-05: findings and what is done about each
+
+Two independent reviewers (A: `live.py`, the command, the locks; B: the Live tab,
+`ask.py`, the settings, every document against the code) returned at 10:40. Their reports
+exist only in the session's record (a subagent may not write report files); this list is
+the durable copy. Each finding was re-read in the code by the main session before the
+decision. State: `[x]` done (a fix in the code has a test that fails with its bug put back;
+the Makefile line was checked with `make -n` and a dry run, the documents by reading),
+`[d]` documented as a limit, not changed. All were closed on 2026-12-05.
+
+**Engine (A)**
+
+- [x] A1. The renewal before the 60-minute cap closes the old session and opens the new
+  one once: a failed open ends the whole session. → open the new one first, swap, keep
+  the old one and try again later when the open fails.
+- [x] A2. An exception in the paragraph callback (a closed standard error, a full disk)
+  kills the reader thread; sound is still sent, nothing is written again. → guard the
+  callback and the reader.
+- [x] A3. Reconnecting gives up after about 15 s, loops without end on a socket that
+  opens and dies, and does not see the stop file while it tries. → reconnect without
+  blocking the loop, with growing waits, one `⚠️` line per outage, a give-up time.
+- [x] A4. At the end, finished text queued behind a turn that got no text is dropped
+  silently. → `settle()`: write what has text, mark what has none.
+- [x] A5. The noise floor is learned only outside a turn: a steady hum above the fixed
+  level is sent for ever in 30 s turns, and quiet speech raises the floor. → the floor is
+  the low end of the last seconds, in and out of a turn.
+- [x] A6. `capture()` invents silence after a stall (time runs ahead for good), and pads
+  the shorter of the two devices' pieces inside speech when they deliver unevenly. → skip
+  ahead after a stall; align the two streams by what each has delivered.
+- [d] A7. A changed default output device is not noticed (README says: stop and start).
+- [x] A8 = B9. A key typed in the sidebar is lost when `.env` has an empty
+  `OPENAI_API_KEY=` line (the child's `load_dotenv(override=True)` blanks it). → hand it
+  over under a name `.env` does not use.
+- [x] A9 = B3. No status is written at the start or when the start fails (the previous
+  session's status shows for seconds; a slow failure loses its message); an unexpected
+  exception or a reader holding the file skips the final status. → a `starting` status
+  right after the lock, a `failed` one when the start fails, the final write retried.
+- [x] A10. `is_running()` takes the lock for an instant; a start at that instant is
+  refused as "already running". → the start retries the lock for half a second.
+- [x] A11. The key is in `repr(LiveRequest)`. → `repr=False`.
+- [x] A12. Small: a text arriving after the 30 s give-up is discarded; a refused empty
+  commit leaves its start queued; a paragraph that cannot be written is dropped; a `⚠️`
+  line counts as a paragraph; "did not start in time" leaves the child alive.
+- [d] A13. `--max-minutes 0` means no limit (documented); a killed session has its text
+  in `data/live` and no History row.
+
+**Page, questions, settings (B)**
+
+- [x] B1. Emptying "Languages spoken" or "Names and terms" on the tab does not clear
+  them when `.env` sets them. → the page always says what it means (`--any-language`,
+  `--no-keywords`).
+- [x] B2. `make sync-local` uninstalls the `live` extra.
+- [x] B4. "Clean temporary files" runs while a live session holds `temp/live`.
+- [x] B5. One unreadable status (the file is replaced every second) wipes the questions
+  and answers, and flickers the box.
+- [x] B6. A paid answer is lost when the page is clicked while it is on its way.
+- [x] B7. One question can block the page for minutes (60 s × the SDK's retries).
+- [x] B8. Start and Stop reset the chosen answer model.
+- [x] B10. A page-started session outlives the app (by design, said nowhere), and its
+  paragraphs are copied into `temp/live/process.log`. → `--quiet` for the page's child;
+  README says how long it lives.
+- [x] B11. `LIVE_LANGUAGES=SR,en` or `LIVE_DELAY=Low` in `.env` stops the whole app.
+- [x] B12. A transcript file that was moved reads as "Nothing was said"; a question can
+  be asked over an empty transcript.
+- [x] B13. Small: a keyword starting with `-` breaks the child's command line;
+  `read_text` on a half-written character; the transcript for a question is cut inside a
+  paragraph; Stop that takes longer than its wait says nothing.
+
+**Documents against the code (B)**
+
+- [x] 58 language codes, not 57 (README, PROJECT.md, this file, the research note).
+- [x] README: what the tab shows as cost of answers; what happens to the tab while a
+  recording is transcribed; the session outliving the app; cleanup and `live`; the new
+  options. Serbian "in Latin script": checked, the try ran with `SERBIAN_LATIN` off,
+  so the model itself returned Latin.
+- [x] PROJECT.md: the files in `temp/live/`; "under a cent" for a 15,000-token question;
+  the count of new tests.
+- [x] This file: §3.4 result keys, `already_running`, `--no-history`; §3.5 the tab while
+  a recording is transcribed; "its cost is recorded".

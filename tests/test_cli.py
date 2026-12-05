@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import signal
 from pathlib import Path
 
 import pytest
@@ -484,3 +485,267 @@ def test_history_lists_entries_newest_first_and_filters_by_name(capsys):
     code, answer = _call(capsys, "history", "--count", "1")
 
     assert [entry["row_id"] for entry in answer["entries"]] == [new]
+
+
+# --- live: a transcript while people speak ----------------------------------
+
+
+@pytest.fixture
+def live_run(monkeypatch) -> list:
+    """Replace the live session; each call is noted and answered as finished."""
+    import live
+
+    calls = []
+
+    def fake(request, stop=None, on_paragraph=None):
+        calls.append(request)
+        if on_paragraph:
+            on_paragraph("(0:01) Dobro veče.")
+        return live.LiveResult(
+            state=live.STATE_STOPPED,
+            transcript=str(request.transcript),
+            source=request.source,
+            started_at="2026-12-04 23:30:00",
+            seconds=62.0,
+            seconds_sent=30.0,
+            paragraphs=1,
+            cost_usd=0.0085,
+        )
+
+    monkeypatch.setattr(live, "run", fake)
+    return calls
+
+
+def test_live_status_and_stop_when_nothing_runs(capsys):
+    assert _call(capsys, "live", "--status") == (0, {"status": "idle", "session": None})
+
+    code, answer = _call(capsys, "live", "--stop")
+
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "not_running")
+
+
+def test_live_listens_with_the_settings_and_reports_the_session(
+    capsys, live_run, monkeypatch
+):
+    monkeypatch.setenv("LIVE_LANGUAGES", "sr, en")
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan, Teams")
+    monkeypatch.setenv("LIVE_PROMPT", "A client meeting.")
+    config.get_settings.cache_clear()
+    before = signal.getsignal(signal.SIGINT)
+
+    code = cli.main(["live"])
+    captured = capsys.readouterr()
+    answer = json.loads(captured.out)
+
+    (request,) = live_run
+    assert code == 0
+    assert request.api_key == "test-key"
+    assert request.source == config.LIVE_SOURCE_CAPTURE
+    assert request.languages == ("sr", "en")
+    assert request.keywords == ("Smart Scan", "Teams")
+    assert request.prompt == "A client meeting."
+    assert request.delay == config.DEFAULT_LIVE_DELAY
+    assert request.microphone
+    assert request.max_minutes == config.LIVE_MAX_MINUTES
+    assert request.transcript.parent == config.get_settings().live_dir
+    assert answer == {
+        "status": "stopped",
+        "transcript": str(request.transcript),
+        "source": config.LIVE_SOURCE_CAPTURE,
+        "model": config.LIVE_MODEL,
+        "languages": ["sr", "en"],
+        "delay": config.DEFAULT_LIVE_DELAY,
+        "started_at": "2026-12-04 23:30:00",
+        "seconds": 62.0,
+        "seconds_sent": 30.0,
+        "paragraphs": 1,
+        "cost_usd": 0.0085,
+        "cost_estimated": True,
+        "row_id": None,
+        "message": None,
+    }
+    # The text is shown as it is written, on the stream for whoever watches.
+    assert "(0:01) Dobro veče." in captured.err
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_live_options_replace_the_settings(capsys, live_run, tmp_path, recording):
+    out = tmp_path / "meeting.txt"
+
+    code, answer = _call(
+        capsys,
+        "live",
+        "--from-file", str(recording),
+        "--language", "mk",
+        "--keyword", "Skopje",
+        "--prompt", "",
+        "--delay", "high",
+        "--no-microphone",
+        "--out", str(out),
+        "--max-minutes", "5",
+    )  # fmt: skip
+
+    (request,) = live_run
+    assert code == 0
+    assert (request.source, request.recording) == (config.LIVE_SOURCE_FILE, recording)
+    assert (request.languages, request.keywords) == (("mk",), ("Skopje",))
+    assert (request.prompt, request.delay) == ("", "high")
+    assert (request.microphone, request.max_minutes) == (False, 5.0)
+    assert request.transcript == out
+    assert answer["languages"] == ["mk"]
+
+
+def test_live_can_be_told_to_leave_the_settings_out(capsys, live_run, monkeypatch):
+    """The page's emptied fields: any language, no terms, whatever .env says."""
+    monkeypatch.setenv("LIVE_LANGUAGES", "SR; en")
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
+    config.get_settings.cache_clear()
+
+    cli.main(["live", "--any-language", "--no-keywords", "--quiet"])
+    captured = capsys.readouterr()
+    cli.main(["live", "--language=MK", "--keyword=-x"])
+
+    silent, spoken = live_run
+    assert (silent.languages, silent.keywords) == ((), ())
+    # --quiet: the paragraphs are in the file, not repeated on standard error.
+    assert "Dobro veče" not in captured.err
+    assert (spoken.languages, spoken.keywords) == (("mk",), ("-x",))
+    # And a setting typed with capitals and a semicolon is read, not refused.
+    assert config.get_settings().live_languages == "sr,en"
+
+
+def test_live_takes_the_key_the_page_hands_over(capsys, live_run, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("LIVE_API_KEY", "typed-key")
+    config.get_settings.cache_clear()
+
+    code, _ = _call(capsys, "live")
+
+    assert code == 0
+    assert live_run[0].api_key == "typed-key"
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--language", "xx"], "does not take the language xx"),
+        (["--from-file", "nowhere.mkv"], "There is no file"),
+        (["--language", "sr", "--any-language"], "not both"),
+        (["--keyword", "x", "--no-keywords"], "not both"),
+    ],
+)
+def test_live_refuses_what_it_cannot_do(capsys, live_run, argv, message):
+    code, answer = _call(capsys, "live", *argv)
+
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert message in answer["message"]
+    assert live_run == []
+
+
+def test_live_does_not_write_over_an_existing_file(capsys, live_run, tmp_path):
+    out = tmp_path / "kept.txt"
+    out.write_text("an earlier meeting", encoding="utf-8")
+
+    code, answer = _call(capsys, "live", "--out", str(out))
+
+    assert code == cli.EXIT_FAILED
+    assert "already exists" in answer["message"]
+    assert out.read_text("utf-8") == "an earlier meeting"
+
+
+def test_live_needs_a_key(capsys, live_run, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY")
+    config.get_settings.cache_clear()
+
+    code, answer = _call(capsys, "live")
+
+    assert code == cli.EXIT_FAILED
+    assert "No OpenAI API key" in answer["message"]
+    assert live_run == []
+
+
+def test_live_is_not_started_twice(capsys, live_run, monkeypatch):
+    import live
+
+    monkeypatch.setattr(live, "is_running", lambda: True)
+
+    code, answer = _call(capsys, "live")
+
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "already_running")
+    assert live_run == []
+
+
+def test_a_failed_live_session_is_reported_with_its_text_so_far(
+    capsys, monkeypatch, tmp_path
+):
+    import live
+
+    def fake(request, stop=None, on_paragraph=None):
+        return live.LiveResult(
+            state=live.STATE_FAILED,
+            transcript=str(request.transcript),
+            source=request.source,
+            started_at="2026-12-04 23:30:00",
+            paragraphs=3,
+            message="OpenAI credit exhausted",
+        )
+
+    monkeypatch.setattr(live, "run", fake)
+
+    code, answer = _call(capsys, "live")
+
+    assert code == cli.EXIT_FAILED
+    assert (answer["status"], answer["paragraphs"]) == ("failed", 3)
+    assert answer["message"] == "OpenAI credit exhausted"
+
+
+def test_a_live_session_with_text_gets_a_history_entry(capsys, monkeypatch, tmp_path):
+    import live
+
+    def fake(request, stop=None, on_paragraph=None):
+        request.transcript.parent.mkdir(parents=True, exist_ok=True)
+        request.transcript.write_text("(0:01) Dobro veče.\n\n", encoding="utf-8")
+        return live.LiveResult(
+            state=live.STATE_STOPPED,
+            transcript=str(request.transcript),
+            source=request.source,
+            started_at="2026-12-04 23:30:00",
+            seconds=120.0,
+            seconds_sent=60.0,
+            paragraphs=1,
+            cost_usd=0.017,
+        )
+
+    monkeypatch.setattr(live, "run", fake)
+    out = tmp_path / "live 2026-12-04 23-30-00.txt"
+
+    code, answer = _call(capsys, "live", "--out", str(out))
+
+    row = db.get_transcription(answer["row_id"])
+    assert code == 0
+    assert row["filename"] == "live 2026-12-04 23-30-00.txt"
+    assert (row["model"], row["provider"]) == (
+        config.LIVE_MODEL,
+        config.PROVIDER_OPENAI,
+    )
+    assert row["transcript"] == "(0:01) Dobro veče.\n\n"
+    assert (row["elapsed_seconds"], row["duration_minutes"]) == (120.0, 2.0)
+    assert row["cost_usd"] == 0.017
+    saved = json.loads(row["usage_json"])
+    assert saved["estimated"] and saved["provider"] == config.PROVIDER_OPENAI
+    assert saved["transcription"]["seconds"] == 60.0
+    # History reads the row like any other: an estimated cost, nothing flagged.
+    assert runs.describe_cost(saved).count("1:00 of audio") == 1
+
+    _, answer = _call(capsys, "live", "--no-history", "--out", str(tmp_path / "b.txt"))
+    assert answer["row_id"] is None
+    assert len(db.list_transcriptions()) == 1
+
+
+def test_a_live_session_in_which_nothing_was_said_gets_no_history_entry(
+    capsys, live_run
+):
+    _, answer = _call(capsys, "live")
+
+    assert answer["row_id"] is None
+    assert db.list_transcriptions() == []

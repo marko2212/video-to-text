@@ -478,6 +478,176 @@ CLI_MAX_COST_USD: float = 1.0
 # How many recordings `latest` lists unless told otherwise.
 CLI_LATEST_COUNT: int = 10
 
+# The live transcript (live.py, `cli.py live`): the sound of a meeting goes to
+# OpenAI's live model while people speak, and the text is appended to a file.
+# What the API takes and answers was read from its guide and checked against
+# the API itself on 2026-12-04 (docs/live-mode-spec.md, "Facts verified").
+LIVE_MODEL: str = "gpt-live-transcribe"
+# A transcription session: no model in the URL (a model there opens a
+# conversation session, which refuses the transcription settings).
+LIVE_WS_URL: str = "wss://api.openai.com/v1/realtime?intent=transcription"
+# USD per minute of audio sent. A live session reports no usage, so every
+# cost of this mode is an estimate from the audio the app sent.
+LIVE_PRICE_PER_MINUTE: float = 0.017
+# The format the session is told to expect: mono 16-bit PCM at this rate.
+LIVE_SAMPLE_RATE: int = 24000
+# Sound travels through the app in pieces of this length; the pause detector
+# judges loudness in frames of LIVE_FRAME_MS.
+LIVE_CHUNK_MS: int = 200
+LIVE_FRAME_MS: int = 100
+# The language codes the live model accepts, as the API itself listed them
+# when given an invalid one (2026-12-04). Serbian, Macedonian, Croatian and
+# Bosnian are among them.
+LIVE_LANGUAGES: tuple[str, ...] = (
+    "af", "ar", "az", "be", "bg", "bs", "ca", "cs", "cy", "da", "de", "el",
+    "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "hr", "hu", "hy",
+    "id", "is", "it", "iw", "ja", "kk", "kn", "ko", "lt", "lv", "mi", "mk",
+    "mr", "ms", "ne", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sr",
+    "sv", "sw", "ta", "th", "tl", "tr", "uk", "ur", "vi", "zh",
+)  # fmt: skip
+# How long the model waits for context before it writes a word: sooner text
+# against fewer wrong words. OpenAI names no milliseconds for the levels.
+LIVE_DELAYS: tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh")
+DEFAULT_LIVE_DELAY: str = "low"
+# The live model has no turn detection of its own: the app decides where a
+# stretch of speech ends and tells the session to finish it (a "commit").
+# A frame is speech when its loudness (RMS of 16-bit samples) is at least
+# LIVE_SILENCE_RMS and at least LIVE_NOISE_FACTOR times the room's own level.
+# The room's level is the quiet end of the last LIVE_NOISE_WINDOW_MS, taken
+# during speech as well (people pause to breathe), and used once
+# LIVE_NOISE_WARMUP_MS have been heard. So a steady hum louder than the fixed
+# level stops counting as speech within seconds, instead of being sent for
+# ever, and quiet speech does not raise the bar (review of 2026-12-05). The
+# factor is low on purpose: sending some noise costs cents, missing quiet
+# speech loses the meeting. None of these numbers has seen a real call yet.
+LIVE_SILENCE_RMS: int = 200
+LIVE_NOISE_FACTOR: float = 2.0
+LIVE_NOISE_WINDOW_MS: int = 10_000
+LIVE_NOISE_WARMUP_MS: int = 3_000
+# Quiet frames kept from just before speech starts and sent ahead of it, so
+# the first syllable is not cut. Other silence is never sent (nor paid for).
+LIVE_PREROLL_MS: int = 400
+# A turn ends after this much quiet; once it is LIVE_SOFT_TURN_SECONDS long,
+# after LIVE_SHORT_PAUSE_MS; at LIVE_MAX_TURN_SECONDS wherever it stands.
+# One second, up from 700 ms: in the first real session (2026-12-05) a third of
+# the paragraphs were one or two words, some of them cut off the sentence that
+# followed within a second. The words of an open turn are shown meanwhile (the
+# tail), so the longer wait delays only the moment a paragraph becomes final.
+LIVE_PAUSE_MS: int = 1000
+LIVE_SHORT_PAUSE_MS: int = 300
+LIVE_SOFT_TURN_SECONDS: int = 15
+LIVE_MAX_TURN_SECONDS: int = 30
+# A turn of at most LIVE_JOIN_WORDS words ("Okay.", "Mm-hmm.") does not stand
+# as a paragraph of its own when its neighbour is close: said within
+# LIVE_JOIN_GAP_SECONDS after the speech before it, it continues that
+# paragraph; and what is said within as long after a paragraph of such words
+# only continues it. The numbers come from where the short paragraphs stood
+# in that first session, not from a comparison of values.
+LIVE_JOIN_WORDS: int = 2
+LIVE_JOIN_GAP_SECONDS: float = 4.0
+# A turn with less speech than this (a click, a cough) is dropped, not sent
+# for a final text. The API itself refuses a commit under 100 ms.
+LIVE_MIN_SPEECH_MS: int = 300
+# OpenAI closes a Realtime session after 60 minutes: the app opens a new one
+# between two turns once a session is this old.
+LIVE_SESSION_MINUTES: float = 50.0
+# A session stops by itself after this long unless told otherwise, so one
+# left running costs at most about $4 (silence costs nothing).
+LIVE_MAX_MINUTES: float = 240.0
+# Final texts of different turns can arrive out of order; a line waits this
+# long for an earlier one before it is written without it.
+LIVE_ORDER_WAIT_SECONDS: float = 30.0
+LIVE_CONNECT_TIMEOUT_SECONDS: float = 20.0
+# How long closing a session waits for OpenAI's side of the goodbye. Short:
+# by then every text has been taken, and the wait holds up Stop, the renewal
+# and the next try after a lost connection (measured 2026-12-05: about four
+# seconds with the library's default of ten).
+LIVE_CLOSE_TIMEOUT_SECONDS: float = 1.0
+# After the last turn, how long to wait for its text before closing.
+LIVE_FINISH_WAIT_SECONDS: float = 15.0
+# A lost connection is opened again while the session goes on (time passes,
+# Stop is obeyed): the first try after LIVE_RECONNECT_WAIT_SECONDS, each next
+# wait twice as long, up to LIVE_RECONNECT_MAX_WAIT_SECONDS. A new session
+# counts as holding once it is LIVE_RECONNECT_STABLE_SECONDS old; after
+# LIVE_RECONNECT_GIVE_UP_MINUTES without one that held, the session ends with
+# what it has. A Wi-Fi that is away for a minute must not end a meeting's
+# transcript (review of 2026-12-05: it gave up after about 15 seconds).
+LIVE_RECONNECT_WAIT_SECONDS: float = 1.0
+LIVE_RECONNECT_MAX_WAIT_SECONDS: float = 15.0
+LIVE_RECONNECT_STABLE_SECONDS: float = 10.0
+LIVE_RECONNECT_GIVE_UP_MINUTES: float = 10.0
+# When the new session before the 60-minute cap cannot be opened, the old one
+# is kept and the renewal tried again after this long.
+LIVE_RENEW_RETRY_SECONDS: float = 30.0
+# The speakers and the microphone deliver sound in their own rhythm. A device
+# that gave nothing for LIVE_DEVICE_LATE_MS counts as silent (a loopback
+# device gives nothing while nothing plays); until then the other waits for
+# it, so that no silence is put into the middle of its speech. When one runs
+# ahead of the other by more than LIVE_DEVICE_AHEAD_MS (their clocks differ),
+# its oldest sound is dropped. What the devices delivered while the session
+# was busy (a reconnect) is kept for at most LIVE_CAPTURE_BACKLOG_SECONDS.
+LIVE_DEVICE_LATE_MS: int = 300
+LIVE_DEVICE_AHEAD_MS: int = 1000
+LIVE_CAPTURE_BACKLOG_SECONDS: int = 60
+# Where a session writes: its transcript beside the history (data/live/),
+# and in temp/live/ what another process needs to see it and to stop it.
+LIVE_DIRNAME: str = "live"
+LIVE_TRANSCRIPT_PREFIX: str = "live "
+LIVE_LOCK_FILENAME: str = "session.lock"
+LIVE_STATUS_FILENAME: str = "status.json"
+LIVE_STOP_FILENAME: str = "stop"
+LIVE_STATUS_INTERVAL_SECONDS: float = 1.0
+# The status file is replaced every second while another process may be
+# reading it: a read or a last write that meets the other side is tried again
+# this many times, this far apart. A start that meets a look at the lock
+# (`is_running` takes it for an instant) tries for LIVE_LOCK_RETRY_SECONDS.
+LIVE_STATE_TRIES: int = 10
+LIVE_STATE_RETRY_SECONDS: float = 0.05
+LIVE_LOCK_RETRY_SECONDS: float = 0.5
+LIVE_SOURCE_CAPTURE: str = "capture"
+LIVE_SOURCE_FILE: str = "file"
+# The page starts a session as a process of its own (so it outlives a rerun
+# or a closed tab): where that process's answer and its messages go, how long
+# the page waits for it to be up, and how often the Live tab redraws.
+LIVE_PROCESS_OUT_FILENAME: str = "process.json"
+LIVE_PROCESS_LOG_FILENAME: str = "process.log"
+LIVE_START_WAIT_SECONDS: float = 15.0
+# Longer than a session needs to finish: LIVE_FINISH_WAIT_SECONDS for the last
+# text, five seconds for its reader, and the History row.
+LIVE_STOP_WAIT_SECONDS: float = 30.0
+LIVE_PAGE_REFRESH_SECONDS: float = 1.0
+# The height of the box the growing transcript is shown in, in pixels; it
+# follows the newest text while the reader has not scrolled away from it.
+LIVE_PAGE_TEXT_HEIGHT: int = 420
+
+# Questions about a meeting while it runs (ask.py, the Live tab): a chat
+# model is given the transcript so far and answers from it. The mini model by
+# default: an answer is read by a person in the middle of a call.
+DEFAULT_ANSWER_MODEL: str = "gpt-5.4-mini"
+ANSWER_MODELS: list[str] = [DEFAULT_ANSWER_MODEL, "gpt-5.4-nano"]
+# The page waits for the answer and draws nothing meanwhile, so one question
+# may not take minutes: a shorter wait than a transcription's, and one retry
+# instead of the client's usual number.
+ANSWER_TIMEOUT_SECONDS: float = 45.0
+ANSWER_MAX_RETRIES: int = 1
+# Headroom for a reasoning model, whose output tokens include its reasoning.
+ANSWER_MAX_TOKENS: int = 2000
+# A transcript longer than this (about a working day of speech) is sent
+# without its beginning, from the first whole paragraph on; the model is told.
+ANSWER_TRANSCRIPT_MAX_CHARS: int = 400_000
+
+
+def split_list(text: str) -> list[str]:
+    """Split a comma-separated setting into its trimmed, non-empty items.
+
+    Args:
+        text: E.g. ``"sr, en"`` or an empty string.
+
+    Returns:
+        The items in order; an empty list for an empty setting.
+    """
+    return [item.strip() for item in text.split(",") if item.strip()]
+
 
 class Settings(BaseSettings):
     """Runtime settings loaded from the environment / ``.env`` file.
@@ -503,6 +673,15 @@ class Settings(BaseSettings):
             incomplete with local Whisper and add what the answer lacked
             (needs the offline backend; on).
         local_fill_model: The local model for that (``medium``).
+        live_languages: Languages spoken in live transcripts, as codes separated
+            by commas (``sr,en``); empty lets the model recognise them.
+        live_delay: How long the live model waits before writing a word (one
+            of ``LIVE_DELAYS``).
+        live_keywords: Names and terms the live model should recognise,
+            separated by commas.
+        live_prompt: A sentence about the meetings, given to the live model.
+        live_api_key: The key the page hands to the live session it starts
+            (``LIVE_API_KEY`` in that process's environment; not for ``.env``).
     """
 
     openai_api_key: str | None = Field(
@@ -544,6 +723,19 @@ class Settings(BaseSettings):
     # the time of those parts. LOCAL_FILL=false leaves them marked ⚠️.
     local_fill: bool = Field(default=True)
     local_fill_model: str = Field(default=DEFAULT_LOCAL_FILL_MODEL)
+    # The live transcript. LIVE_LANGUAGES: the languages spoken in the
+    # meetings, as codes separated by commas ("sr,en"); empty leaves the model
+    # to recognise them. LIVE_KEYWORDS: names and terms it should know, also
+    # separated by commas. LIVE_PROMPT: a sentence about the meetings.
+    live_languages: str = Field(default="")
+    live_delay: str = Field(default=DEFAULT_LIVE_DELAY)
+    live_keywords: str = Field(default="")
+    live_prompt: str = Field(default="")
+    # Not for .env: the page hands the key typed into its sidebar to the live
+    # session it starts under this name. OPENAI_API_KEY cannot carry it: the
+    # session's own load_dotenv(override=True) replaces that one with what
+    # .env says, an empty `OPENAI_API_KEY=` line included.
+    live_api_key: str | None = Field(default=None, repr=False)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -561,6 +753,33 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"LOCAL_FILL_MODEL must be one of {', '.join(LOCAL_MODELS)}"
             )
+        return value
+
+    @field_validator("live_languages")
+    @classmethod
+    def _live_language_codes(cls, value: str) -> str:
+        """Tidy ``LIVE_LANGUAGES`` and refuse a code the live model does not take.
+
+        Capitals, spaces and semicolons are a way of typing, not a mistake:
+        ``SR; en`` is read as ``sr,en`` (a wrong setting stops the whole app,
+        so only a code that really is unknown may do that).
+        """
+        codes = [code.lower() for code in split_list(value.replace(";", ","))]
+        unknown = [code for code in codes if code not in LIVE_LANGUAGES]
+        if unknown:
+            raise ValueError(
+                f"LIVE_LANGUAGES has {', '.join(unknown)}; the live model takes "
+                f"{', '.join(LIVE_LANGUAGES)}"
+            )
+        return ",".join(codes)
+
+    @field_validator("live_delay")
+    @classmethod
+    def _a_live_delay(cls, value: str) -> str:
+        """Refuse a ``LIVE_DELAY`` that is not one of the model's levels."""
+        value = value.strip().lower()
+        if value not in LIVE_DELAYS:
+            raise ValueError(f"LIVE_DELAY must be one of {', '.join(LIVE_DELAYS)}")
         return value
 
     def model_post_init(self, __context: Any) -> None:
@@ -585,6 +804,16 @@ class Settings(BaseSettings):
     def runs_dir(self) -> Path:
         """Return the folder that keeps the parts of finished runs, by row id."""
         return self.data_dir / RUNS_DIRNAME
+
+    @property
+    def live_dir(self) -> Path:
+        """Return the folder live transcripts are written to (``data/live``)."""
+        return self.data_dir / LIVE_DIRNAME
+
+    @property
+    def live_state_dir(self) -> Path:
+        """Return the folder of a running live session's lock, status and stop file."""
+        return self.temp_dir / LIVE_DIRNAME
 
 
 @lru_cache

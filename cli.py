@@ -9,6 +9,7 @@ JSON object on standard output, progress on standard error.
     python cli.py pending    "C:/Meetings"
     python cli.py history    --name "2026-11-05"
     python cli.py rename     "14-03-25.mkv" "C:/Meetings/14-03-25 - daily.mkv"
+    python cli.py live       --language sr --language en
 
 ``transcribe`` does what Start does on the page (:func:`runs.run`): the same
 engines, saved parts, guards, cost record and History row. The transcript is
@@ -22,14 +23,21 @@ entry of that name); 2 is argparse's for a bad command line.
 recording is renamed or moved after its run (a description added to its name),
 ``rename`` gives its History entries the new name, so the list shows what the
 folder shows.
+
+``live`` writes out what is said while it is said (:mod:`live`): it listens to
+this computer's sound until ``live --stop`` (from any other terminal) or
+Ctrl+C, appending each finished stretch of speech to a text file; ``live
+--status`` says whether a session runs and where its text is.
 """
 
 import argparse
 import importlib.util
 import json
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
@@ -40,6 +48,7 @@ from typing import Any
 import audio
 import checkpoints
 import db
+import live
 import recordings
 import runs
 from config import (
@@ -55,6 +64,12 @@ from config import (
     FRAME_INTERVAL_MAX_SECONDS,
     FRAME_INTERVAL_MIN_SECONDS,
     FRAME_MAX_INTERVAL_SECONDS,
+    LIVE_DELAYS,
+    LIVE_LANGUAGES,
+    LIVE_MAX_MINUTES,
+    LIVE_MODEL,
+    LIVE_SOURCE_CAPTURE,
+    LIVE_SOURCE_FILE,
     LOCAL_MODELS,
     PROVIDER_LOCAL,
     PROVIDER_OPENAI,
@@ -67,6 +82,7 @@ from config import (
     TRANSCRIPTION_MODELS,
     VISION_MODELS,
     get_settings,
+    split_list,
 )
 from exceptions import AppError, CommandError
 from logger import enable_file_log, get_logger
@@ -248,6 +264,89 @@ def _parser() -> argparse.ArgumentParser:
     )
     rename.add_argument(
         "--dry-run", action="store_true", help="say what would change, change nothing"
+    )
+
+    live_command = commands.add_parser(
+        "live",
+        help="write out what is said while it is said, until `live --stop` or Ctrl+C",
+    )
+    live_command.add_argument(
+        "--stop", action="store_true", help="ask the running session to finish"
+    )
+    live_command.add_argument(
+        "--status",
+        action="store_true",
+        help="say whether a session is running and where its text is",
+    )
+    live_command.add_argument(
+        "--from-file",
+        type=Path,
+        metavar="RECORDING",
+        help="play this recording at real speed instead of listening to the computer",
+    )
+    live_command.add_argument(
+        "--language",
+        dest="languages",
+        action="append",
+        metavar="CODE",
+        help="a language spoken in the meeting, e.g. sr; repeat for several "
+        "(default: LIVE_LANGUAGES, or any language)",
+    )
+    live_command.add_argument(
+        "--keyword",
+        dest="keywords",
+        action="append",
+        metavar="TERM",
+        help="a name or term the model should recognise; repeat for several "
+        "(default: LIVE_KEYWORDS)",
+    )
+    live_command.add_argument(
+        "--any-language",
+        action="store_true",
+        help="let the model recognise the language, whatever LIVE_LANGUAGES says",
+    )
+    live_command.add_argument(
+        "--no-keywords",
+        action="store_true",
+        help="give the model no names or terms, whatever LIVE_KEYWORDS says",
+    )
+    live_command.add_argument(
+        "--prompt",
+        metavar="TEXT",
+        help="a sentence about the meeting (default: LIVE_PROMPT)",
+    )
+    live_command.add_argument(
+        "--delay",
+        choices=LIVE_DELAYS,
+        help="sooner text against fewer wrong words (default: LIVE_DELAY)",
+    )
+    live_command.add_argument(
+        "--no-microphone",
+        action="store_true",
+        help="listen only to what the speakers play",
+    )
+    live_command.add_argument(
+        "--out",
+        type=Path,
+        metavar="FILE",
+        help="where the text goes (default: data/live/live <date> <time>.txt)",
+    )
+    live_command.add_argument(
+        "--no-history",
+        action="store_true",
+        help="do not add the finished transcript to the app's History",
+    )
+    live_command.add_argument(
+        "--quiet",
+        action="store_true",
+        help="do not repeat each paragraph on standard error (the file has them)",
+    )
+    live_command.add_argument(
+        "--max-minutes",
+        type=float,
+        default=LIVE_MAX_MINUTES,
+        metavar="N",
+        help="stop by itself after this long (default: %(default)g; 0: no limit)",
     )
     return parser
 
@@ -754,6 +853,127 @@ def _rename(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+def _live_request(args: argparse.Namespace) -> live.LiveRequest:
+    """Turn the ``live`` command's options, and the settings, into a request.
+
+    Raises:
+        CommandError: If the key is missing, a language code is not one the
+            live model takes, or the transcript file already exists.
+    """
+    settings = get_settings()
+    # The second one is the key typed into the page, handed to the session
+    # the page starts (see Settings.live_api_key).
+    api_key = settings.openai_api_key or settings.live_api_key
+    if not api_key:
+        raise CommandError(
+            "No OpenAI API key: set OPENAI_API_KEY in the app's .env file."
+        )
+    if args.any_language and args.languages:
+        raise CommandError("Give --language or --any-language, not both.")
+    if args.no_keywords and args.keywords:
+        raise CommandError("Give --keyword or --no-keywords, not both.")
+    languages = [code.strip().lower() for code in args.languages or []]
+    if not languages and not args.any_language:
+        languages = split_list(settings.live_languages)
+    keywords = args.keywords or []
+    if not keywords and not args.no_keywords:
+        keywords = split_list(settings.live_keywords)
+    unknown = [code for code in languages if code not in LIVE_LANGUAGES]
+    if unknown:
+        raise CommandError(
+            f"The live model does not take the language {', '.join(unknown)}. "
+            f"It takes: {', '.join(LIVE_LANGUAGES)}."
+        )
+    transcript = (
+        args.out.expanduser().resolve() if args.out else live.default_transcript_path()
+    )
+    if transcript.exists():
+        raise CommandError(f"{transcript} already exists; give another --out.")
+    recording = _existing_recording(args.from_file) if args.from_file else None
+    return live.LiveRequest(
+        api_key=api_key,
+        source=LIVE_SOURCE_FILE if recording else LIVE_SOURCE_CAPTURE,
+        transcript=transcript,
+        recording=recording,
+        languages=tuple(languages),
+        keywords=tuple(keywords),
+        prompt=settings.live_prompt if args.prompt is None else args.prompt,
+        delay=args.delay or settings.live_delay,
+        microphone=not args.no_microphone,
+        max_minutes=max(0.0, args.max_minutes),
+    )
+
+
+def _live(args: argparse.Namespace) -> int:
+    """Run a live transcript, or ask about or stop the one that is running."""
+    if args.status:
+        _emit(
+            {
+                "status": "running" if live.is_running() else "idle",
+                "session": live.read_status(),
+            }
+        )
+        return EXIT_DONE
+    if args.stop:
+        if not live.request_stop():
+            _emit(
+                {"status": "not_running", "message": "No live transcript is running."}
+            )
+            return EXIT_NOT_STARTED
+        _emit({"status": "stop_requested", "session": live.read_status()})
+        return EXIT_DONE
+    if live.is_running():
+        _emit(
+            {
+                "status": "already_running",
+                "session": live.read_status(),
+                "message": "A live transcript is already running on this computer; "
+                "stop it first with `live --stop`.",
+            }
+        )
+        return EXIT_NOT_STARTED
+    request = _live_request(args)
+    stop = threading.Event()
+    # Ctrl+C (and Ctrl+Break, which is what one process can send another on
+    # Windows) ends the session the same way --stop does: the open turn is
+    # finished and the result is still written.
+    handled = [signal.SIGINT, getattr(signal, "SIGBREAK", signal.SIGTERM)]
+    previous = {
+        number: signal.signal(number, lambda *_: stop.set()) for number in handled
+    }
+    what = (
+        f"Playing {request.recording.name}"
+        if request.recording
+        else "Listening to this computer's sound"
+    )
+    _say(f"{what}; the text goes to {request.transcript}")
+    try:
+        result = live.run(request, stop=stop, on_paragraph=None if args.quiet else _say)
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    row_id = None if args.no_history else live.save_to_history(result)
+    _emit(
+        {
+            "status": result.state,
+            "transcript": result.transcript or None,
+            "source": result.source,
+            "model": LIVE_MODEL,
+            "languages": list(request.languages),
+            "delay": request.delay,
+            "started_at": result.started_at,
+            "seconds": result.seconds,
+            "seconds_sent": result.seconds_sent,
+            "paragraphs": result.paragraphs,
+            "cost_usd": result.cost_usd,
+            "cost_estimated": True,
+            "row_id": row_id,
+            "message": result.message or None,
+        }
+    )
+    return EXIT_FAILED if result.state == live.STATE_FAILED else EXIT_DONE
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command.
 
@@ -779,6 +999,8 @@ def main(argv: list[str] | None = None) -> int:
             return _estimate(args)
         enable_file_log()
         db.init_db()
+        if args.command == "live":
+            return _live(args)
         if args.command == "history":
             return _history(args)
         if args.command == "rename":

@@ -102,6 +102,26 @@ class TitleError(AppError):
     usage_records: list[dict] | None = None
 
 
+class AnswerError(AppError):
+    """Raised when a question about a transcript gets no answer.
+
+    Attributes:
+        usage_record: The usage record of a request that was paid for although
+            it produced no answer (an empty reply), else ``None``.
+    """
+
+    usage_record: dict | None = None
+
+
+class LiveError(AppError):
+    """Raised when a live transcript cannot start or cannot go on.
+
+    No sound to capture, a session OpenAI refuses, a connection that stays
+    lost. What was transcribed before the failure is already in the session's
+    file; the message says what stopped it.
+    """
+
+
 class OpenAIAccountError(AppError):
     """Raised when OpenAI refuses the account itself: bad key, no credit, no billing.
 

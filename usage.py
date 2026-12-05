@@ -129,6 +129,19 @@ def title_record(response: Any, model: str) -> dict[str, Any]:
     return _chat_record(response, model, "title")
 
 
+def answer_record(response: Any, model: str) -> dict[str, Any]:
+    """Describe what one answer about a transcript used and cost.
+
+    Args:
+        response: The chat completion (its ``usage`` is read when present).
+        model: Chat model name.
+
+    Returns:
+        See :func:`_chat_record`.
+    """
+    return _chat_record(response, model, "answer")
+
+
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Add up a list of records.
 
