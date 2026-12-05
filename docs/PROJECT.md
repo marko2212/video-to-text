@@ -479,8 +479,9 @@ transcript is copied beside the recording as `transcript_<its name>.txt`.
   - **Not covered: a loss the guard does not flag.** In row 241 the whole-recording check
     added 461 words: 264 in 25:05–27:34, and 197 at 40:50–42:30, inside the part
     40:03–45:05, which had come back with 108 words/min against about 155 — under two
-    thirds of the others, above the half that flags a part. A check of the flagged parts
-    alone would have added the 264 only (§5 P1).
+    thirds of the others, above the half that flagged a part then. A check of the flagged
+    parts alone would have added the 264 only. (Since 2026-11-24 the bar is three
+    quarters, which takes that part: "The thin bar is three quarters…", above.)
   - **A looped part is searched without its repeats.** The alignment adds local text
     only where the answer has at most a third as many words, so a loop that stands
     where the speech was passes for another wording of it. Seen in the day's live check
@@ -1864,6 +1865,19 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       synthetic M4A (extraction, player, a Local run, clean-up leaving the originals).
 
 ### P1 — transcript correctness
+- [ ] **Fill a half that stays thin from `whisper-1` first, local Whisper only after**
+      (the owner's idea, 2026-11-25; tested, not built — the owner decides). `whisper-1`
+      over three halves that `gpt-4o-transcribe` had left almost empty gave 269, 294 and
+      138 words (6, 16 and 3 before; local `medium` had 264 and 149 for the first and
+      third), in 6–10 s each, $0.015 each. Shape: in `_fill_flagged`, send each flagged
+      part to `whisper-1` (its segments have real times, like a local pass), align and
+      add only what the answer lacks, as now; local `medium` only for a part `whisper-1`
+      fails, leaves thin or looped, or adds nothing to. Works without the offline
+      backend. **Guard needed:** on a half of 7.8 s of speech in 150 s, `whisper-1`
+      wrote the one real sentence six times (48 words; under `LOOP_MIN_WORDS`, so not
+      judged looped). Such a half is no longer flagged (under 30 s of speech), but a
+      filler segment that repeats the one before it, or lies in measured silence, must
+      be dropped. Journal 2026-11-25.
 - [x] **The first part of a run had no thin-chunk guard, and a real meeting lost its
       first 4:50 that way** — fixed 2026-11-15 (§3 Transcription, "The first chunk is
       judged once the others are back"). Found on the first real recording through the
@@ -2080,6 +2094,26 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ---
 
 ## 6. Journal
+
+### 2026-11-25 — whisper-1 hears the halves gpt-4o-transcribe leaves empty
+
+*Personal laptop, the same session.* The owner asked whether a half that stays thin should
+go to `whisper-1` before local Whisper, and chose to test first. `whisper-1` through the
+command line over four real stretches, scratch `DATA_DIR`/`TEMP_DIR`/`UPLOAD_DIR` (no History
+row), $0.06 in all:
+
+| stretch (History row) | `gpt-4o-transcribe` | local `medium` | `whisper-1` |
+|---|---|---|---|
+| 25:05–27:34 (240, 241) | 6 words, four times | 264 added (`--verify`, 241) | 269 words, 9.8 s |
+| 20:00–22:29 (240) | 16 | — (241 answered the part whole: 538 in 5:05) | 294, 7.5 s |
+| 5:07–7:37 (244) | 3 | 149 heard | 138, 6.1 s |
+| 0:00–2:30 (230), 7.8 s of speech | 8 (one sentence) | — | 48: that sentence six times |
+
+The last is a control: `whisper-1` repeats the last phrase over silence. The proposal and
+the guard it needs are in §5 P1. Also brought §3's "Not covered" line in line with the
+three-quarter bar. On the owner's word the same session merged the second pass of
+50:00–55:10 into the 2026-11-24 meeting's transcript (the second file went to the Recycle
+Bin); History row 254 still holds the first pass.
 
 ### 2026-11-24 — The thin bar is three quarters of the typical rate
 
