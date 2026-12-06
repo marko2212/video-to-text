@@ -59,7 +59,7 @@ Notice = tuple[str, str]
 Span = tuple[int, int]
 
 NO_KEY_NOTICE = (
-    "Add your OpenAI API key in the sidebar, or set `OPENAI_API_KEY` "
+    "Add your OpenAI API key on the Settings tab, or set `OPENAI_API_KEY` "
     "in a `.env` file. (The Local engine needs no key.)"
 )
 _LOCAL_HINT = " The Local engine needs no key or credit."
@@ -784,7 +784,10 @@ def _make_title(
         return None, []
     if not request.api_key:
         notices.append(
-            ("info", "No AI title: it needs an OpenAI API key (sidebar or `.env`).")
+            (
+                "info",
+                "No AI title: it needs an OpenAI API key (Settings tab or `.env`).",
+            )
         )
         return None, []
     hooks.progress({"status": "info", "message": "Writing a title…"})

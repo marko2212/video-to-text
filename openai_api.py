@@ -137,7 +137,7 @@ def translate_error(exc: OpenAIError, fallback: type[AppError]) -> AppError:
     if isinstance(exc, AuthenticationError):
         return OpenAIAccountError(
             "OpenAI rejected the API key — check OPENAI_API_KEY in .env or the "
-            "key in the sidebar."
+            "key on the Settings tab."
         )
     if isinstance(exc, PermissionDeniedError):
         return fallback(f"This API key has no access to it: {_api_message(exc)}")

@@ -26,6 +26,7 @@ from pydub import AudioSegment
 
 import align
 import checkpoints
+import db
 import openai_api
 import serbian
 import usage
@@ -44,6 +45,7 @@ from config import (
     MIN_TAIL_SECONDS,
     OPENAI_SECONDS_PER_AUDIO_MINUTE,
     OUTPUT_TOKEN_CAP_GUARD,
+    PREFERENCE_SERBIAN_LATIN,
     REMAINING_ROUND_SECONDS,
     SEGMENT_MINUTES_BY_MODEL,
     SILENCE_BELOW_PEAK_DB,
@@ -1923,7 +1925,9 @@ def _write_outputs(
         document = f"{format_span_note(*span)}\n\n{document}"
 
     srt = build_srt(timed_entries) if srt_output_file and timed_entries else None
-    if get_settings().serbian_latin and serbian.is_serbian_cyrillic(document):
+    # Settings on the page, else SERBIAN_LATIN.
+    to_latin = db.preference_on(PREFERENCE_SERBIAN_LATIN, get_settings().serbian_latin)
+    if to_latin and serbian.is_serbian_cyrillic(document):
         document = serbian.cyrillic_to_latin(document)
         srt = serbian.cyrillic_to_latin(srt) if srt else srt
 

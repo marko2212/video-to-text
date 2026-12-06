@@ -34,12 +34,30 @@ def isolated_settings(tmp_path, monkeypatch):
         "LIVE_KEYWORDS",
         "LIVE_PROMPT",
         "LIVE_API_KEY",
+        "LIVE_QUIET_STOP_MINUTES",
+        "LIVE_WINDOW",
     ):
         monkeypatch.delenv(name, raising=False)
 
     config.get_settings.cache_clear()
     yield
     config.get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def live_windows(request, monkeypatch) -> list[bool]:
+    """Keep the live transcript's small window off the screen; count the asks.
+
+    A `live` command opens it as a process of its own, which would put a real
+    window on the screen of whoever runs the tests. The window's own tests
+    keep the real function and replace the process it starts.
+    """
+    import live_window
+
+    opened: list[bool] = []
+    if request.module.__name__ != "test_live_window":
+        monkeypatch.setattr(live_window, "start", lambda: opened.append(True) or True)
+    return opened
 
 
 @pytest.fixture(autouse=True)

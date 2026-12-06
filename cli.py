@@ -22,12 +22,19 @@ entry of that name); 2 is argparse's for a bad command line.
 ``history`` and ``rename`` look after History, not recordings: when a
 recording is renamed or moved after its run (a description added to its name),
 ``rename`` gives its History entries the new name, so the list shows what the
-folder shows.
+folder shows. A live transcript has no recording: its entry is named after
+its own ``.txt`` file, and is renamed from that name to another.
 
 ``live`` writes out what is said while it is said (:mod:`live`): it listens to
 this computer's sound until ``live --stop`` (from any other terminal) or
-Ctrl+C, appending each finished stretch of speech to a text file; ``live
---status`` says whether a session runs and where its text is.
+Ctrl+C, or until nothing has been said for some minutes, appending each
+finished stretch of speech to a text file; ``live --status`` says whether a
+session runs and where its text is. ``live --detach`` starts the session as a
+process of its own and returns, ``live --wait`` returns when the session has
+ended, with its result, and ``live --check`` says whether the speakers and the
+microphone give any sound. While a session runs, ``live --pause`` makes it hear
+nothing until ``live --resume``, and ``live --mark`` puts a line into its
+transcript at this moment.
 """
 
 import argparse
@@ -49,8 +56,10 @@ import audio
 import checkpoints
 import db
 import live
+import live_window
 import recordings
 import runs
+import titles
 from config import (
     CLI_ENGINES,
     CLI_LATEST_COUNT,
@@ -64,10 +73,14 @@ from config import (
     FRAME_INTERVAL_MAX_SECONDS,
     FRAME_INTERVAL_MIN_SECONDS,
     FRAME_MAX_INTERVAL_SECONDS,
+    LIVE_ANSWER_WAIT_SECONDS,
+    LIVE_CHECK_SECONDS,
     LIVE_DELAYS,
     LIVE_LANGUAGES,
     LIVE_MAX_MINUTES,
     LIVE_MODEL,
+    LIVE_PARAGRAPH_PAUSE_MAX,
+    LIVE_PARAGRAPH_PAUSE_MIN,
     LIVE_SOURCE_CAPTURE,
     LIVE_SOURCE_FILE,
     LOCAL_MODELS,
@@ -246,11 +259,13 @@ def _parser() -> argparse.ArgumentParser:
 
     rename = commands.add_parser(
         "rename",
-        help="after a recording was renamed or moved, give its History entries "
-        "the new name",
+        help="after a recording (or a live transcript's .txt file) was renamed "
+        "or moved, give its History entries the new name",
     )
     rename.add_argument(
-        "old", help="the recording's old name or path (as History knows it)"
+        "old",
+        help="the recording's old name or path (as History knows it); for a "
+        "live transcript, its .txt file's",
     )
     rename.add_argument("new", help="its new name, or its new path (which must exist)")
     rename.add_argument(
@@ -279,6 +294,43 @@ def _parser() -> argparse.ArgumentParser:
         help="say whether a session is running and where its text is",
     )
     live_command.add_argument(
+        "--detach",
+        action="store_true",
+        help="start the session as a process of its own and return once it is "
+        "up: it then outlives this terminal (`live --wait` returns when it ends)",
+    )
+    live_command.add_argument(
+        "--wait",
+        action="store_true",
+        help="return when the running session has ended, with its result "
+        "(with --stop: ask it to finish first)",
+    )
+    live_command.add_argument(
+        "--check",
+        action="store_true",
+        help=f"listen for {LIVE_CHECK_SECONDS:g} seconds and say what the speakers "
+        "and the microphone give; nothing is sent anywhere",
+    )
+    live_command.add_argument(
+        "--pause",
+        action="store_true",
+        help="make the running session hear nothing until `live --resume`: it "
+        "goes on running and keeping time, and the transcript says where",
+    )
+    live_command.add_argument(
+        "--resume",
+        action="store_true",
+        help="let a paused session listen again",
+    )
+    live_command.add_argument(
+        "--mark",
+        nargs="?",
+        const="",
+        metavar="TEXT",
+        help="put a line into the running session's transcript at this moment "
+        "(`📌 (12:34) Marked.`), with these words beside it if any are given",
+    )
+    live_command.add_argument(
         "--from-file",
         type=Path,
         metavar="RECORDING",
@@ -290,7 +342,7 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         metavar="CODE",
         help="a language spoken in the meeting, e.g. sr; repeat for several "
-        "(default: the page's Settings, else LIVE_LANGUAGES, else sr, en, mk)",
+        "(default: the page's Settings, else LIVE_LANGUAGES, else any language)",
     )
     live_command.add_argument(
         "--keyword",
@@ -329,6 +381,14 @@ def _parser() -> argparse.ArgumentParser:
         "(default: the page's Settings, else LIVE_WHO, else on)",
     )
     live_command.add_argument(
+        "--paragraph-pause",
+        type=float,
+        metavar="SECONDS",
+        help="a paragraph ends after this long a pause in the speech, "
+        f"{LIVE_PARAGRAPH_PAUSE_MIN:g} to {LIVE_PARAGRAPH_PAUSE_MAX:g} "
+        "(default: the page's Settings, else LIVE_PARAGRAPH_PAUSE, else 1)",
+    )
+    live_command.add_argument(
         "--no-microphone",
         action="store_true",
         help="listen only to what the speakers play",
@@ -355,6 +415,26 @@ def _parser() -> argparse.ArgumentParser:
         default=LIVE_MAX_MINUTES,
         metavar="N",
         help="stop by itself after this long (default: %(default)g; 0: no limit)",
+    )
+    live_command.add_argument(
+        "--stop-after-quiet",
+        type=float,
+        metavar="MINUTES",
+        help="stop by itself once nothing has been said for this long; 0: never "
+        "(default: the page's Settings, else LIVE_QUIET_STOP_MINUTES, else 10)",
+    )
+    live_command.add_argument(
+        "--window",
+        action=argparse.BooleanOptionalAction,
+        help="show the small window with Stop while the session runs "
+        "(default: the page's Settings, else LIVE_WINDOW, else on)",
+    )
+    live_command.add_argument(
+        "--title",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="ask for an AI title when the session ends "
+        "(default: the setting chosen on the page)",
     )
     return parser
 
@@ -794,14 +874,31 @@ def _rename(args: argparse.Namespace) -> int:
     Only the name History shows changes (and the stored audio path, where it
     pointed at the recording itself). The transcript text, title, cost and the
     run's saved parts stay as they are; nothing on disk is touched.
+
+    A live transcript's entry is named after its text file, and is renamed
+    the same way from that name to another ``.txt`` name. Given the file's
+    new path, the last session's status follows it, so the Live tab still
+    shows that session's text.
     """
     old_name, new_name = Path(args.old).name, Path(args.new).name
     if old_name == new_name:
         raise CommandError(f"The old and the new name are the same: {new_name}.")
-    if runs.source_type(Path(new_name)) is None:
+    # A live transcript has no recording: its entry carries the name of its
+    # own text file, and keeps a text file's name.
+    old_text, new_text = (
+        Path(name).suffix.lower() == ".txt" for name in (old_name, new_name)
+    )
+    live_entry = old_text and new_text
+    if old_text and not new_text:
+        raise CommandError(
+            f"{old_name} is a live transcript's entry, named after its text "
+            "file: its new name ends in .txt too."
+        )
+    if not live_entry and runs.source_type(Path(new_name)) is None:
         raise CommandError(
             f"{new_name} is not a video or audio file name; give the recording, "
-            "not its transcript."
+            "not its transcript. (Only a live transcript's entry goes from one "
+            ".txt name to another.)"
         )
     new_path: Path | None = None
     if _is_path(args.new):
@@ -837,6 +934,9 @@ def _rename(args: argparse.Namespace) -> int:
         changes.append((row["id"], new_name, audio_path))
     if not args.dry_run:
         db.rename_transcriptions(changes)
+        if live_entry and new_path:
+            # The Live tab finds the last session's text through its status.
+            live.transcript_moved(old_name, new_path)
         logger.info(
             "Renamed History entries %s: %s -> %s",
             ", ".join(str(row["id"]) for row in rows),
@@ -866,7 +966,8 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
 
     Raises:
         CommandError: If the key is missing, a language code is not one the
-            live model takes, or the transcript file already exists.
+            live model takes, the quiet minutes are below zero, or the
+            transcript file already exists.
     """
     settings = get_settings()
     # The second one is the key typed into the page, handed to the session
@@ -880,10 +981,22 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
         raise CommandError("Give --language or --any-language, not both.")
     if args.no_keywords and args.keywords:
         raise CommandError("Give --keyword or --no-keywords, not both.")
-    set_languages, set_delay, set_who = live.chosen_settings()
+    if args.stop_after_quiet is not None and not args.stop_after_quiet >= 0:
+        raise CommandError("--stop-after-quiet takes minutes, 0 or more (0: never).")
+    pause = args.paragraph_pause
+    if pause is not None and live.paragraph_pause(pause) is None:
+        raise CommandError(
+            f"--paragraph-pause takes seconds, {LIVE_PARAGRAPH_PAUSE_MIN:g} to "
+            f"{LIVE_PARAGRAPH_PAUSE_MAX:g}."
+        )
+    if args.title and args.no_history:
+        raise CommandError(
+            "--title names the session's History entry; --no-history makes none."
+        )
+    chosen = live.chosen_settings()
     languages = [code.strip().lower() for code in args.languages or []]
     if not languages and not args.any_language:
-        languages = list(set_languages)
+        languages = list(chosen.languages)
     keywords = args.keywords or []
     if not keywords and not args.no_keywords:
         keywords = split_list(settings.live_keywords)
@@ -907,15 +1020,211 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
         languages=tuple(languages),
         keywords=tuple(keywords),
         prompt=settings.live_prompt if args.prompt is None else args.prompt,
-        delay=args.delay or set_delay,
+        delay=args.delay or chosen.delay,
         microphone=not args.no_microphone,
         max_minutes=max(0.0, args.max_minutes),
-        who=set_who if args.who is None else args.who,
+        who=chosen.who if args.who is None else args.who,
+        quiet_stop_minutes=(
+            chosen.quiet_stop_minutes
+            if args.stop_after_quiet is None
+            else args.stop_after_quiet
+        ),
+        paragraph_pause=chosen.paragraph_pause if pause is None else pause,
     )
 
 
+def _live_arguments(args: argparse.Namespace) -> list[str]:
+    """Say the ``live`` command's options again, for the process of ``--detach``.
+
+    Built from what was understood, not from what was typed: each option is
+    one ``--option=value`` item (a term that starts with "-" is not read as
+    an option), paths are made whole (that process runs in the app's folder),
+    and ``--detach`` itself cannot come through, however it was shortened.
+
+    Returns:
+        The options of the session to start, ``--quiet`` first: nobody reads
+        its standard error, and the paragraphs are in the transcript file.
+    """
+    said = ["--quiet"]
+    said += [f"--language={code}" for code in args.languages or []]
+    said += [f"--keyword={term}" for term in args.keywords or []]
+    switches = {
+        "--any-language": args.any_language,
+        "--no-keywords": args.no_keywords,
+        "--no-microphone": args.no_microphone,
+        "--no-history": args.no_history,
+    }
+    said += [name for name, given in switches.items() if given]
+    if args.prompt is not None:
+        said.append(f"--prompt={args.prompt}")
+    if args.delay:
+        said.append(f"--delay={args.delay}")
+    choices = (("who", args.who), ("window", args.window), ("title", args.title))
+    for name, choice in choices:
+        if choice is not None:
+            said.append(f"--{name}" if choice else f"--no-{name}")
+    if args.from_file:
+        said.append(f"--from-file={args.from_file.expanduser().resolve()}")
+    if args.out:
+        said.append(f"--out={args.out.expanduser().resolve()}")
+    said.append(f"--max-minutes={args.max_minutes:g}")
+    if args.stop_after_quiet is not None:
+        said.append(f"--stop-after-quiet={args.stop_after_quiet:g}")
+    if args.paragraph_pause is not None:
+        said.append(f"--paragraph-pause={args.paragraph_pause:g}")
+    return said
+
+
+def _live_answer(status: dict[str, Any]) -> dict[str, Any]:
+    """Word a session's last status as the answer its own command would give.
+
+    For ``live --wait`` after a session that left no answer of its own: one
+    that runs in a terminal (which got the answer), or one that was ended
+    from outside.
+    """
+    over = status.get("state") in (
+        live.STATE_DONE,
+        live.STATE_STOPPED,
+        live.STATE_FAILED,
+    )
+    # Its transcript is in History under the file's name, if it got that far.
+    name = Path(status.get("transcript") or "").name
+    rows = db.transcriptions_named(name) if name else []
+    return {
+        "status": status.get("state") if over else live.STATE_FAILED,
+        "transcript": status.get("transcript") or None,
+        "source": status.get("source"),
+        "model": status.get("model"),
+        "languages": status.get("languages"),
+        "delay": status.get("delay"),
+        "who": status.get("who"),
+        "paragraph_pause": status.get("paragraph_pause"),
+        "started_at": status.get("started_at"),
+        "seconds": status.get("seconds"),
+        "seconds_sent": status.get("seconds_sent"),
+        "paragraphs": status.get("paragraphs"),
+        "cost_usd": status.get("cost_usd"),
+        "cost_estimated": True,
+        "row_id": rows[0]["id"] if rows else None,
+        "title": rows[0]["title"] if rows else None,
+        "notices": [],
+        "message": (
+            status.get("message") or None
+            if over
+            else "The session ended without saying how: its process was closed "
+            "from outside. The text up to there is in its transcript file."
+        ),
+    }
+
+
+def _live_title(
+    row_id: int | None, choice: bool | None, api_key: str
+) -> tuple[str | None, list[dict[str, str]]]:
+    """Name a finished live transcript when the AI title setting asks for it.
+
+    After the session's History row, which is what gets the title: the same
+    request, cost and row as the button in History. A title that cannot be
+    made costs the session only a notice; its transcript is saved either way.
+
+    Args:
+        row_id: The session's History row; ``None`` when it made none.
+        choice: ``--title`` (True), ``--no-title`` (False) or neither (the
+            setting chosen on the page).
+        api_key: OpenAI API key.
+
+    Returns:
+        The title (``None`` without one) and the notices for the answer.
+    """
+    mode, model = _title_setting(choice)
+    if row_id is None or mode == TITLE_MODE_OFF:
+        return None, []
+    _say("Writing a title…")
+    title, problem = titles.title_saved(row_id, api_key, model)
+    if problem:
+        logger.warning("No AI title for the live transcript: %s", problem)
+        return None, [{"level": "warning", "message": f"No AI title: {problem}"}]
+    return title, []
+
+
+def _live_wait(args: argparse.Namespace) -> int:
+    """Return when the running session has ended, with its result.
+
+    With ``--stop`` the session is asked to finish first. What a session
+    started apart answered at its end is passed on as it is; for any other
+    the answer is made from its last status.
+    """
+    if args.stop and not live.request_stop():
+        _emit({"status": "not_running", "message": "No live transcript is running."})
+        return EXIT_NOT_STARTED
+    try:
+        live.wait_until_over()
+    except KeyboardInterrupt:
+        _emit(
+            {
+                "status": "running",
+                "session": live.read_status(),
+                "message": "No longer waiting; the session goes on.",
+            }
+        )
+        return EXIT_PARTIAL
+    status = live.read_status()
+    if status is None:
+        _emit(
+            {
+                "status": "idle",
+                "session": None,
+                "message": "No live transcript has run on this computer.",
+            }
+        )
+        return EXIT_NOT_STARTED
+    answer = live.read_answer(wait=LIVE_ANSWER_WAIT_SECONDS) or _live_answer(status)
+    _emit(answer)
+    return EXIT_FAILED if answer.get("status") == live.STATE_FAILED else EXIT_DONE
+
+
 def _live(args: argparse.Namespace) -> int:
-    """Run a live transcript, or ask about or stop the one that is running."""
+    """Run a live transcript, or ask about, wait for or stop the one that is running."""
+    single = ("status", "check", "detach", "pause", "resume")
+    alone = [name for name in single if getattr(args, name)]
+    if args.mark is not None:
+        alone.append("mark")
+    if len(alone) > 1 or (alone and (args.stop or args.wait)):
+        raise CommandError(
+            "Give one of --status, --check, --detach, --pause, --resume and "
+            "--mark, or --stop, --wait or both of those."
+        )
+    if args.pause or args.resume:
+        obeyed = live.set_paused(args.pause)
+        if obeyed is None:
+            _emit(
+                {"status": "not_running", "message": "No live transcript is running."}
+            )
+            return EXIT_NOT_STARTED
+        _emit(
+            {
+                "status": "paused" if args.pause else "resumed",
+                "session": live.read_status(),
+                "message": None
+                if obeyed
+                else "The session has not said so yet; `live --status` will.",
+            }
+        )
+        return EXIT_DONE
+    if args.mark is not None:
+        if not live.request_mark(args.mark):
+            _emit(
+                {"status": "not_running", "message": "No live transcript is running."}
+            )
+            return EXIT_NOT_STARTED
+        _emit({"status": "marked", "session": live.read_status()})
+        return EXIT_DONE
+    if args.check:
+        # Also while a session runs: Windows lets several listen at once.
+        heard = live.check_sound(microphone=not args.no_microphone)
+        _emit({"status": "checked", "session_running": live.is_running(), **heard})
+        return EXIT_DONE
+    if args.wait:
+        return _live_wait(args)
     if args.status:
         _emit(
             {
@@ -943,6 +1252,25 @@ def _live(args: argparse.Namespace) -> int:
         )
         return EXIT_NOT_STARTED
     request = _live_request(args)
+    if args.detach:
+        # What the request above refuses is refused here, in this terminal;
+        # the session itself reads its options again in its own process.
+        problem = live.start_detached(_live_arguments(args))
+        if problem:
+            _emit({"status": "failed", "message": problem})
+            return EXIT_FAILED
+        _emit(
+            {
+                "status": "started",
+                "session": live.read_status(),
+                "message": "The session runs as a process of its own: `live "
+                "--status` shows it, `live --stop` ends it, and `live --wait` "
+                "returns when it has ended, with its result.",
+            }
+        )
+        return EXIT_DONE
+    if live.chosen_settings().window if args.window is None else args.window:
+        live_window.start()
     stop = threading.Event()
     # Ctrl+C (and Ctrl+Break, which is what one process can send another on
     # Windows) ends the session the same way --stop does: the open turn is
@@ -963,6 +1291,9 @@ def _live(args: argparse.Namespace) -> int:
         for number, handler in previous.items():
             signal.signal(number, handler)
     row_id = None if args.no_history else live.save_to_history(result)
+    # After the session's lock is free: `live --wait` waits for this answer
+    # (LIVE_ANSWER_WAIT_SECONDS), the page and the small window do not.
+    title, notices = _live_title(row_id, args.title, request.api_key)
     _emit(
         {
             "status": result.state,
@@ -972,6 +1303,7 @@ def _live(args: argparse.Namespace) -> int:
             "languages": list(request.languages),
             "delay": request.delay,
             "who": request.who,
+            "paragraph_pause": request.paragraph_pause,
             "started_at": result.started_at,
             "seconds": result.seconds,
             "seconds_sent": result.seconds_sent,
@@ -979,6 +1311,8 @@ def _live(args: argparse.Namespace) -> int:
             "cost_usd": result.cost_usd,
             "cost_estimated": True,
             "row_id": row_id,
+            "title": title,
+            "notices": notices,
             "message": result.message or None,
         }
     )

@@ -170,38 +170,167 @@ def test_without_a_key_a_local_run_is_saved_untitled(
     assert row["title"] is None
 
 
+def _settings(test: AppTest):
+    """The Settings tab: the last one."""
+    return test.tabs[-1]
+
+
 def test_the_title_settings_are_kept_for_the_next_session():
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    [mode] = test.sidebar.radio
-    model = test.sidebar.selectbox(key="title_model")
+    mode = _settings(test).radio(key="title_mode")
     assert mode.value == config.TITLE_MODE_OFF
-    assert model.disabled  # nothing to choose while titles are off
+    # Nothing to choose while titles are off: the model is not drawn at all.
+    assert "title_model" not in [box.key for box in test.selectbox]
 
     mode.set_value(config.TITLE_MODE_REPLACE).run()
-    test.sidebar.selectbox(key="title_model").set_value("gpt-5.4-mini").run()
+    _settings(test).selectbox(key="title_model").set_value("gpt-5.4-mini").run()
 
     assert db.get_preferences() == {
         "title_mode": config.TITLE_MODE_REPLACE,
         "title_model": "gpt-5.4-mini",
     }
     later = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    assert later.sidebar.radio[0].value == config.TITLE_MODE_REPLACE
-    assert later.sidebar.selectbox[0].value == "gpt-5.4-mini"
-    assert not later.sidebar.selectbox[0].disabled
+    assert later.radio(key="title_mode").value == config.TITLE_MODE_REPLACE
+    assert later.selectbox(key="title_model").value == "gpt-5.4-mini"
+    assert not later.selectbox(key="title_model").disabled
+
+    # Switched off and on again in one session, the chosen model is still there.
+    later.radio(key="title_mode").set_value(config.TITLE_MODE_OFF).run()
+    assert "title_model" not in [box.key for box in later.selectbox]
+    later.radio(key="title_mode").set_value(config.TITLE_MODE_APPEND).run()
+    assert later.selectbox(key="title_model").value == "gpt-5.4-mini"
+    assert not later.exception
 
 
 def test_a_stored_model_no_longer_offered_falls_back_to_the_default():
     db.init_db()
+    db.set_preference("title_mode", config.TITLE_MODE_APPEND)
     db.set_preference("title_model", "gpt-3-retired")
 
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
 
-    assert test.sidebar.selectbox[0].value == config.DEFAULT_TITLE_MODEL
+    assert test.selectbox(key="title_model").value == config.DEFAULT_TITLE_MODEL
+
+
+def test_settings_say_the_key_is_loaded_in_one_small_line(monkeypatch):
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    settings = _settings(test)
+    assert "**:material/key: OpenAI API key**" in [m.value for m in settings.markdown]
+    assert "Loaded from `.env`." in [line.value for line in settings.caption]
+    # Not a box of its own, and no field to type a key into.
+    assert not settings.success
+    assert "openai_api_key_ui" not in [field.key for field in test.text_input]
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    config.get_settings.cache_clear()
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    settings = _settings(test)
+    assert "Loaded from `.env`." not in [line.value for line in settings.caption]
+    assert settings.text_input(key="openai_api_key_ui") is not None
+
+
+def test_settings_is_a_tab_with_everything_in_the_open_and_there_is_no_sidebar():
+    """The owner, 2026-12-06: a tab of its own, with all the settings in it."""
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    settings = _settings(test)
+    assert settings.label.endswith("Settings")
+    assert not test.sidebar.children
+    # Nothing is folded away, and nothing of it is drawn on another tab.
+    assert not settings.expander
+    keys = {
+        "title_mode",
+        "serbian_latin_box",
+        "live_languages",
+        "live_pause_box",
+        "live_quiet_box",
+        "live_delay",
+        "live_who_box",
+        "live_window_box",
+        "clean_temp",
+    }
+    drawn = [
+        *settings.radio,
+        *settings.checkbox,
+        *settings.text_input,
+        *settings.number_input,
+        *settings.selectbox,
+        *settings.button,
+    ]
+    assert keys <= {widget.key for widget in drawn}
+    assert not test.exception
+
+
+def test_serbian_in_latin_script_is_a_switch_in_settings(monkeypatch):
+    """It was in ``.env`` only, and a live transcript came out in two scripts."""
+    monkeypatch.setenv("SERBIAN_LATIN", "false")
+    config.get_settings.cache_clear()
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    box = _settings(test).checkbox(key="serbian_latin_box")
+    assert not box.value
+    assert db.get_preferences() == {}
+
+    box.check().run()
+
+    assert db.get_preferences() == {"serbian_latin": "on"}
+    assert db.preference_on(config.PREFERENCE_SERBIAN_LATIN, False)
+    # Another visit shows what was chosen, whatever `.env` says.
+    later = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    assert _settings(later).checkbox(key="serbian_latin_box").value
+
+    _settings(later).checkbox(key="serbian_latin_box").uncheck().run()
+
+    assert db.get_preferences() == {"serbian_latin": "off"}
+    assert not db.preference_on(config.PREFERENCE_SERBIAN_LATIN, True)
+
+
+def test_the_browser_tab_carries_the_shortcuts_icon(monkeypatch):
+    """One sign for the app, not an emoji on the tab and a picture on the desktop."""
+    icons = []
+    real = app.st.set_page_config
+
+    def note(**options):
+        icons.append(options["page_icon"])
+        return real(**options)
+
+    monkeypatch.setattr(app.st, "set_page_config", note)
+
+    AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    assert icons == [str(config.APP_ICON_PATH)]
+    assert config.APP_ICON_PATH.is_file()
+
+
+def test_history_and_settings_are_the_last_tabs_and_live_stands_beside_transcribe(
+    monkeypatch,
+):
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    assert [tab.label.split(": ")[-1] for tab in test.tabs] == [
+        "Transcribe",
+        "Live",
+        "History",
+        "Settings",
+    ]
+
+    # Where the page may be opened from elsewhere, Live is not offered, and
+    # neither are its settings.
+    monkeypatch.setattr(app, "_local_files_allowed", lambda: False)
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    assert "live_languages" not in [field.key for field in test.text_input]
+    assert [tab.label.split(": ")[-1] for tab in test.tabs] == [
+        "Transcribe",
+        "History",
+        "Settings",
+    ]
 
 
 def _history_labels() -> list[str]:
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    return [expander.label for expander in test.expander]
+    return [expander.label for expander in test.main.expander]
 
 
 @pytest.mark.parametrize(
@@ -295,13 +424,13 @@ def _run_as_browser(test: AppTest, open_entries) -> AppTest:
 
 def _open_entry(row_id: int) -> AppTest:
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    [entry] = test.expander
+    [entry] = test.main.expander
     return _run_as_browser(test, [entry])
 
 
 def _click_title(test: AppTest) -> AppTest:
     """Click the open entry's title button; the browser still sends it open."""
-    open_entries = list(test.expander)
+    open_entries = list(test.main.expander)
     _title_button(test).click()
     return _run_as_browser(test, open_entries)
 
@@ -329,7 +458,7 @@ def test_a_saved_transcript_gets_a_title_from_history(title_requests):
     # The entry stays open under its new label (Streamlit identifies an
     # expander by its label too, so the new label is a new, closed widget
     # unless it is drawn open).
-    assert test.expander[0].label.startswith("Budget review · ")
+    assert test.main.expander[0].label.startswith("Budget review · ")
     assert any("New title: Budget review" in s.value for s in test.success)
     assert _title_button(test).label == "New title"
 
@@ -457,11 +586,67 @@ def test_a_new_title_for_the_row_just_made_renames_its_downloads_too(
     assert test.session_state.stem == "Second title"
 
 
+def test_a_title_that_fails_in_history_leaves_the_open_result_its_name(
+    tmp_path, engines, monkeypatch
+):
+    asked = []
+
+    def first_then_none(transcript, api_key, model):
+        asked.append(model)
+        if len(asked) > 1:
+            raise TitleError("OpenAI returned no title")
+        return "First title", [_TITLE_RECORD]
+
+    monkeypatch.setattr(titles, "make_title", first_then_none)
+    _prefer(config.TITLE_MODE_REPLACE)
+    audio = tmp_path / "talk.wav"
+    audio.write_bytes(b"audio")
+    test = AppTest.from_string(_RUN_THEN_RETITLE_SCRIPT, default_timeout=_TIMEOUT)
+    test.session_state["audio"] = audio
+    test.run()
+
+    test.session_state["retitle"] = True
+    test.run()
+
+    # The row keeps its title, and so do the downloads of the result still open.
+    assert len(asked) == 2
+    assert test.session_state.stem == "First title"
+
+
 def _click_in_entry(test: AppTest, label: str) -> AppTest:
     """Click a button in the open entry; the browser still sends it open."""
-    open_entries = list(test.expander)
+    open_entries = list(test.main.expander)
     next(b for b in test.button if b.label == label).click()
     return _run_as_browser(test, open_entries)
+
+
+def _row_with(block, kind: str) -> list[str]:
+    """The labels of the elements in one row with the first element of that kind."""
+    children = list(block.children.values())
+    if any(child.type == kind for child in children):
+        return [getattr(child, "label", "") for child in children]
+    for child in children:
+        found = _row_with(child, kind) if hasattr(child, "children") else []
+        if found:
+            return found
+    return []
+
+
+def test_delete_stands_in_the_row_with_the_downloads(title_requests):
+    """The owner, 2026-12-06: side by side, not one under the other."""
+    row_id = _saved_row()
+    test = _open_entry(row_id)
+
+    row = _row_with(test.main, "download_button")
+
+    assert row[0] == "Download transcript (.txt)"
+    assert row[-1] == "Delete"
+
+    # Asked, Delete leaves the row: the question stands under it, and the
+    # second click of a double click finds nothing where Delete was.
+    test = _click_in_entry(test, "Delete")
+    assert "Delete" not in _row_with(test.main, "download_button")
+    assert db.get_transcription(row_id) is not None
 
 
 def test_deleting_a_history_entry_asks_once(title_requests):
@@ -473,7 +658,7 @@ def test_deleting_a_history_entry_asks_once(title_requests):
     assert db.get_transcription(row_id) is not None  # only asked so far
     assert any("Delete this transcript for good?" in w.value for w in test.warning)
     keys = [b.key for b in test.button]
-    # Cancel first, where Delete was: a double click lands on it.
+    # Cancel first: the answer that changes nothing is the nearest one.
     assert keys.index(f"hist_keep_{row_id}") < keys.index(f"hist_del_yes_{row_id}")
 
     test = _click_in_entry(test, "Cancel")
@@ -485,4 +670,4 @@ def test_deleting_a_history_entry_asks_once(title_requests):
     test = _click_in_entry(test, "Yes, delete")
 
     assert db.get_transcription(row_id) is None
-    assert not test.expander
+    assert not test.main.expander

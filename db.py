@@ -10,7 +10,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from config import get_settings
+from config import PREFERENCE_OFF, PREFERENCE_ON, get_settings
 
 _DB_FILENAME = "transcriptions.db"
 
@@ -39,7 +39,7 @@ def _connect() -> sqlite3.Connection:
 def init_db() -> None:
     """Create the data directory and the database tables if needed."""
     with closing(_connect()) as conn, conn:
-        # Settings the owner chooses once in the sidebar (the AI title mode and
+        # Settings the owner chooses once on the Settings tab (the AI title mode and
         # model). Kept here rather than in .env so the page can change them, and
         # here rather than in a new file so they live, and are backed up, with
         # the history they apply to.
@@ -237,6 +237,25 @@ def get_preferences() -> dict[str, str]:
     with closing(_connect()) as conn:
         rows = conn.execute("SELECT key, value FROM preferences").fetchall()
     return {row["key"]: row["value"] for row in rows}
+
+
+def preference_on(key: str, default: bool) -> bool:
+    """Return a switch as it was chosen in Settings on the page.
+
+    Args:
+        key: Preference name.
+        default: What holds while nothing is chosen there (what ``.env`` says).
+
+    Returns:
+        The stored choice; ``default`` when there is none, or when the
+        database cannot be read (a pipeline run before any page or command
+        made its tables).
+    """
+    try:
+        value = get_preferences().get(key)
+    except sqlite3.Error:
+        return default
+    return {PREFERENCE_ON: True, PREFERENCE_OFF: False}.get(value or "", default)
 
 
 def set_preference(key: str, value: str) -> None:

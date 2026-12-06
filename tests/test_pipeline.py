@@ -18,6 +18,7 @@ from pydub.generators import Sine
 
 import checkpoints
 import config
+import db
 import openai_api
 import transcribe
 from exceptions import (
@@ -240,6 +241,19 @@ def test_serbian_can_stay_in_cyrillic(pipeline, monkeypatch):
     client = FakeClient(lambda name, ms: _text("Данас причамо о буџету."))
     text = pipeline.run(_tone(2 * MINUTE), client)
     assert "Данас причамо о буџету." in text
+
+
+def test_the_script_chosen_in_settings_comes_before_what_env_says(pipeline):
+    """The switch is on the page's Settings tab too; ``.env`` here says Latin."""
+    db.init_db()
+    db.set_preference(config.PREFERENCE_SERBIAN_LATIN, config.PREFERENCE_OFF)
+    client = FakeClient(lambda name, ms: _text("Данас причамо о буџету."))
+
+    assert "Данас причамо о буџету." in pipeline.run(_tone(2 * MINUTE), client)
+
+    db.set_preference(config.PREFERENCE_SERBIAN_LATIN, config.PREFERENCE_ON)
+
+    assert "Danas pričamo o budžetu." in pipeline.run(_tone(2 * MINUTE), client)
 
 
 def test_an_oversized_chunk_fails_before_any_request(tmp_path, monkeypatch):

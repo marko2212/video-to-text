@@ -13,7 +13,12 @@ import db
 import recordings
 import runs
 import transcribe
-from exceptions import IncompleteTranscriptionError, TranscriptionError
+from exceptions import (
+    IncompleteTranscriptionError,
+    LiveError,
+    TitleError,
+    TranscriptionError,
+)
 
 _NAME = "2026-11-05 14-03-25 - daily - šema.wav"
 
@@ -465,6 +470,42 @@ def test_a_rename_that_looks_like_a_mistake_is_refused(capsys, tmp_path, new, re
     assert _row(row_id)["filename"] == "a.mkv"
 
 
+def test_rename_gives_a_live_transcript_its_new_name(capsys, tmp_path):
+    """It has no recording: its entry carries the name of its own text file."""
+    import live
+
+    old = "live 2026-12-06 09-00-00.txt"
+    row_id = _add(old)
+    moved = tmp_path / "Meeting" / "live 2026-12-06 09-00-00 - the budget.txt"
+    moved.parent.mkdir()
+    moved.write_text("(0:01) Me: We went over the budget.\n", encoding="utf-8")
+    ended = {"state": "stopped", "transcript": str(tmp_path / "live" / old)}
+    live._write_status(ended, sure=True)
+
+    code, answer = _call(capsys, "rename", old, str(moved), "--dry-run")
+    assert (code, answer["status"]) == (cli.EXIT_DONE, "dry_run")
+    assert live.read_status() == ended
+
+    code, answer = _call(capsys, "rename", old, str(moved))
+
+    assert (code, answer["status"]) == (cli.EXIT_DONE, "renamed")
+    assert (answer["from"], answer["to"]) == (old, moved.name)
+    assert _row(row_id)["filename"] == moved.name
+    # The Live tab still finds the last session's text, where it is now.
+    assert live.read_status() == {**ended, "transcript": str(moved)}
+
+    # By its name alone only History changes.
+    code, answer = _call(capsys, "rename", moved.name, "live - once more.txt")
+    assert (code, _row(row_id)["filename"]) == (cli.EXIT_DONE, "live - once more.txt")
+    assert live.read_status()["transcript"] == str(moved)
+
+    # It keeps a text file's name; a recording's entry never gets one.
+    code, answer = _call(capsys, "rename", "live - once more.txt", "meeting.mkv")
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "its new name ends in .txt too" in answer["message"]
+    assert _row(row_id)["filename"] == "live - once more.txt"
+
+
 def test_history_lists_entries_newest_first_and_filters_by_name(capsys):
     old = _add("2026-11-13 14-12-54.mkv")
     new = _add("2026-11-16 13-01-12.mkv")
@@ -556,6 +597,7 @@ def test_live_listens_with_the_settings_and_reports_the_session(
         "languages": ["sr", "en"],
         "delay": config.DEFAULT_LIVE_DELAY,
         "who": True,
+        "paragraph_pause": 1.0,
         "started_at": "2026-12-04 23:30:00",
         "seconds": 62.0,
         "seconds_sent": 30.0,
@@ -563,6 +605,8 @@ def test_live_listens_with_the_settings_and_reports_the_session(
         "cost_usd": 0.0085,
         "cost_estimated": True,
         "row_id": None,
+        "title": None,
+        "notices": [],
         "message": None,
     }
     # The text is shown as it is written, on the stream for whoever watches.
@@ -615,27 +659,165 @@ def test_live_can_be_told_to_leave_the_settings_out(capsys, live_run, monkeypatc
     assert config.get_settings().live_languages == "sr,en"
 
 
-def test_live_expects_the_owners_three_languages_until_told_otherwise(
-    capsys, live_run, monkeypatch
-):
+def test_live_names_no_language_until_one_is_set(capsys, live_run, monkeypatch):
+    """The app's own default is any language; whose meetings differ sets theirs."""
     code, answer = _call(capsys, "live")
 
-    assert (code, answer["languages"]) == (0, ["sr", "en", "mk"])
+    assert (code, answer["languages"]) == (0, [])
     assert live_run[0].who
 
-    # `.env` cannot say "any language" with an empty line: that means "not set".
-    monkeypatch.setenv("LIVE_LANGUAGES", "Any")
+    monkeypatch.setenv("LIVE_LANGUAGES", "sr, en, mk")
     monkeypatch.setenv("LIVE_WHO", "false")
     config.get_settings.cache_clear()
     _call(capsys, "live")
 
-    assert (live_run[1].languages, live_run[1].who) == ((), False)
+    assert (live_run[1].languages, live_run[1].who) == (("sr", "en", "mk"), False)
+
+    # "any" in `.env` says the default in so many words; an empty line too.
+    for line in ("Any", ""):
+        monkeypatch.setenv("LIVE_LANGUAGES", line)
+        config.get_settings.cache_clear()
+        _call(capsys, "live")
+        assert live_run[-1].languages == ()
+
+
+@pytest.fixture
+def live_said(monkeypatch) -> list:
+    """Like ``live_run``, with a transcript left behind, so History gets a row."""
+    import live
+
+    calls = []
+
+    def fake(request, stop=None, on_paragraph=None):
+        calls.append(request)
+        request.transcript.parent.mkdir(parents=True, exist_ok=True)
+        request.transcript.write_text(
+            "(0:01) Me: We went over the budget.\n", encoding="utf-8"
+        )
+        return live.LiveResult(
+            state=live.STATE_STOPPED,
+            transcript=str(request.transcript),
+            source=request.source,
+            started_at="2026-12-06 09:00:00",
+            seconds=62.0,
+            seconds_sent=30.0,
+            paragraphs=1,
+            cost_usd=0.0085,
+        )
+
+    monkeypatch.setattr(live, "run", fake)
+    return calls
+
+
+_TITLE_SPENT = {
+    "kind": "title",
+    "model": "gpt-5.4-mini",
+    "input_tokens": 300,
+    "output_tokens": 5,
+    "cost_usd": 0.001,
+    "estimated": False,
+}
+
+
+def test_a_live_transcript_is_named_when_it_ends_as_the_title_setting_says(
+    capsys, live_said, monkeypatch, tmp_path
+):
+    import titles
+
+    asked = []
+
+    def name_it(transcript, api_key, model):
+        asked.append((transcript, api_key, model))
+        return "Budget review", [dict(_TITLE_SPENT)]
+
+    monkeypatch.setattr(titles, "make_title", name_it)
+
+    # Titles are off until they are switched on in Settings: nothing is asked.
+    code, answer = _call(capsys, "live", "--out", str(tmp_path / "first.txt"))
+    assert (code, answer["title"], answer["notices"], asked) == (0, None, [], [])
+    assert db.get_transcription(answer["row_id"])["title"] is None
+
+    db.set_preference("title_mode", config.TITLE_MODE_REPLACE)
+    db.set_preference("title_model", "gpt-5.4-mini")
+    code, answer = _call(capsys, "live", "--out", str(tmp_path / "second.txt"))
+
+    assert (code, answer["status"], answer["title"]) == (0, "stopped", "Budget review")
+    assert asked == [
+        ("(0:01) Me: We went over the budget.\n", "test-key", "gpt-5.4-mini")
+    ]
+    row = db.get_transcription(answer["row_id"])
+    assert row["title"] == "Budget review"
+    # What the title cost is added to what the session cost.
+    assert row["cost_usd"] == pytest.approx(0.0095)
+    assert json.loads(row["usage_json"])["title"]["requests"] == 1
+
+    # --no-title leaves one session unnamed, whatever Settings say.
+    _, answer = _call(capsys, "live", "--no-title", "--out", str(tmp_path / "3.txt"))
+    assert (answer["title"], len(asked)) == (None, 1)
+
+
+def test_live_title_names_one_session_while_titles_are_off(
+    capsys, live_said, monkeypatch, tmp_path
+):
+    import titles
+
+    monkeypatch.setattr(titles, "make_title", lambda *args: ("Budget review", []))
+
+    code, answer = _call(capsys, "live", "--title", "--out", str(tmp_path / "m.txt"))
+
+    assert (code, answer["title"]) == (0, "Budget review")
+    assert db.get_transcription(answer["row_id"])["title"] == "Budget review"
+
+    # A title names the History entry: without one there is nothing to name.
+    code, answer = _call(capsys, "live", "--title", "--no-history")
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "--no-history makes none" in answer["message"]
+    assert len(live_said) == 1
+
+
+def test_a_title_that_cannot_be_made_leaves_the_session_as_it_ended(
+    capsys, live_said, monkeypatch, tmp_path
+):
+    import titles
+
+    def fail(*args):
+        raise TitleError("OpenAI returned no title")
+
+    monkeypatch.setattr(titles, "make_title", fail)
+    db.init_db()
+    db.set_preference("title_mode", config.TITLE_MODE_APPEND)
+
+    code, answer = _call(capsys, "live", "--out", str(tmp_path / "m.txt"))
+
+    assert (code, answer["status"], answer["title"]) == (0, "stopped", None)
+    assert answer["notices"] == [
+        {"level": "warning", "message": "No AI title: OpenAI returned no title"}
+    ]
+    assert db.get_transcription(answer["row_id"])["title"] is None
+
+
+def test_a_session_in_which_nothing_was_said_asks_for_no_title(
+    capsys, live_run, monkeypatch
+):
+    import titles
+
+    asked = []
+    monkeypatch.setattr(
+        titles, "make_title", lambda *args: asked.append(args) or ("Empty", [])
+    )
+    db.init_db()
+    db.set_preference("title_mode", config.TITLE_MODE_APPEND)
+
+    _, answer = _call(capsys, "live")
+
+    # No transcript, so no History entry, so nothing to name or to pay for.
+    assert (answer["row_id"], answer["title"], asked) == (None, None, [])
 
 
 def test_live_takes_what_settings_on_the_page_keep_and_options_replace_it(
     capsys, live_run, monkeypatch
 ):
-    """Set once in the sidebar, it holds for a session started by a command too."""
+    """Set once in Settings, it holds for a session started by a command too."""
     monkeypatch.setenv("LIVE_LANGUAGES", "de")
     monkeypatch.setenv("LIVE_DELAY", "minimal")
     config.get_settings.cache_clear()
@@ -796,3 +978,383 @@ def test_a_live_session_in_which_nothing_was_said_gets_no_history_entry(
 
     assert answer["row_id"] is None
     assert db.list_transcriptions() == []
+
+
+# --- live: ending by itself, its window, started apart, waited for, checked ---
+
+
+def test_live_ends_by_itself_after_the_quiet_minutes_chosen(
+    capsys, live_run, monkeypatch
+):
+    _call(capsys, "live")
+    monkeypatch.setenv("LIVE_QUIET_STOP_MINUTES", "30")
+    config.get_settings.cache_clear()
+    _call(capsys, "live")
+    db.init_db()
+    db.set_preference("live_quiet_stop", "0")
+    _call(capsys, "live")
+    _call(capsys, "live", "--stop-after-quiet", "2.5")
+
+    # The app's own, `.env`, Settings on the page (never), the option.
+    assert [request.quiet_stop_minutes for request in live_run] == [
+        10.0,
+        30.0,
+        0.0,
+        2.5,
+    ]
+
+    for wrong in ("-1", "nan"):
+        code, answer = _call(capsys, "live", f"--stop-after-quiet={wrong}")
+        assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+        assert "0 or more" in answer["message"]
+    assert len(live_run) == 4
+
+
+def test_live_shows_its_window_unless_told_not_to(capsys, live_run, live_windows):
+    _call(capsys, "live")
+    assert live_windows == [True]
+
+    _call(capsys, "live", "--no-window")
+    db.set_preference("live_window", "off")
+    _call(capsys, "live")
+    assert live_windows == [True]
+
+    _call(capsys, "live", "--window")
+    assert live_windows == [True, True]
+
+    # Asking about a session, or for one that cannot start, opens none.
+    _call(capsys, "live", "--status")
+    _call(capsys, "live", "--stop")
+    _call(capsys, "live", "--window", "--language", "xx")
+    assert len(live_windows) == 2 and len(live_run) == 4
+
+
+def test_live_check_says_what_the_devices_give_and_starts_nothing(
+    capsys, live_run, live_windows, monkeypatch
+):
+    import live
+
+    asked = []
+    heard = {"seconds": 5.0, "speakers": {"heard": True}, "microphone": None}
+
+    def check(microphone=True):
+        asked.append(microphone)
+        return heard
+
+    monkeypatch.setattr(live, "check_sound", check)
+    # It sends nothing, so it needs no key.
+    monkeypatch.delenv("OPENAI_API_KEY")
+    config.get_settings.cache_clear()
+
+    code, answer = _call(capsys, "live", "--check", "--no-microphone")
+
+    assert code == 0
+    assert answer == {"status": "checked", "session_running": False, **heard}
+    assert asked == [False]
+    assert live_run == [] and live_windows == []
+
+    def no_device(microphone=True):
+        raise LiveError("Cannot listen to this computer's speakers: none.")
+
+    monkeypatch.setattr(live, "check_sound", no_device)
+    code, answer = _call(capsys, "live", "--check")
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "Cannot listen" in answer["message"]
+
+
+def test_live_detach_starts_the_session_apart_and_returns(
+    capsys, live_run, live_windows, monkeypatch, tmp_path, recording
+):
+    import live
+
+    started = []
+    session = {"state": "running", "transcript": "C:/data/live/live now.txt"}
+    monkeypatch.setattr(
+        live, "start_detached", lambda arguments: started.append(arguments)
+    )
+    monkeypatch.setattr(live, "read_status", lambda: session)
+
+    code, answer = _call(capsys, "live", "--detach")
+
+    assert (code, answer["status"], answer["session"]) == (0, "started", session)
+    assert "live --wait" in answer["message"]
+    assert started == [["--quiet", "--max-minutes=240"]]
+    # The session and its window belong to the process that was started.
+    assert live_run == [] and live_windows == []
+
+    out = tmp_path / "meeting.txt"
+    _call(
+        capsys,
+        "live", "--detach",
+        "--language", "mk",
+        "--keyword=-x",
+        "--no-microphone", "--no-history", "--no-who", "--no-window",
+        "--prompt", "",
+        "--delay", "high",
+        "--from-file", str(recording),
+        "--out", str(out),
+        "--max-minutes", "5",
+        "--stop-after-quiet", "2.5",
+    )  # fmt: skip
+    assert started[1] == [
+        "--quiet",
+        "--language=mk",
+        "--keyword=-x",
+        "--no-microphone",
+        "--no-history",
+        "--prompt=",
+        "--delay=high",
+        "--no-who",
+        "--no-window",
+        f"--from-file={recording.resolve()}",
+        f"--out={out.resolve()}",
+        "--max-minutes=5",
+        "--stop-after-quiet=2.5",
+    ]
+
+    # However it was shortened, it does not reach the process it starts.
+    _call(capsys, "live", "--det", "--any-language", "--no-keywords", "--who")
+    assert started[2] == [
+        "--quiet",
+        "--any-language",
+        "--no-keywords",
+        "--who",
+        "--max-minutes=240",
+    ]
+
+    # The title is asked for by the session itself, at its end.
+    _call(capsys, "live", "--detach", "--title")
+    _call(capsys, "live", "--detach", "--no-title")
+    assert [said[1] for said in started[3:]] == ["--title", "--no-title"]
+
+
+def test_live_detach_says_what_stopped_the_start(capsys, live_run, monkeypatch):
+    import live
+
+    started = []
+
+    def refuse(arguments):
+        started.append(arguments)
+        return "Cannot listen to this computer's speakers: none."
+
+    monkeypatch.setattr(live, "start_detached", refuse)
+
+    code, answer = _call(capsys, "live", "--detach")
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "Cannot listen" in answer["message"]
+
+    # What this terminal can refuse itself is refused before anything starts.
+    code, answer = _call(capsys, "live", "--detach", "--language", "xx")
+    assert (code, len(started)) == (cli.EXIT_FAILED, 1)
+    assert "does not take the language xx" in answer["message"]
+
+    monkeypatch.setattr(live, "is_running", lambda: True)
+    code, answer = _call(capsys, "live", "--detach")
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "already_running")
+    assert len(started) == 1
+
+
+_ENDED = {
+    "state": "stopped",
+    "transcript": "C:/data/live/live 2026-12-05 22-00-00.txt",
+    "source": "capture",
+    "model": config.LIVE_MODEL,
+    "languages": ["sr", "en"],
+    "delay": "low",
+    "who": True,
+    "paragraph_pause": 2.0,
+    "started_at": "2026-12-05 22:00:00",
+    "seconds": 3120.5,
+    "seconds_sent": 1500.0,
+    "paragraphs": 31,
+    "cost_usd": 0.425,
+    "message": "Stopped by itself: nothing was said for 10 minutes.",
+}
+
+
+def test_live_wait_passes_on_the_answer_of_a_session_started_apart(capsys, monkeypatch):
+    import live
+
+    said = {"status": "stopped", "started_at": "2026-12-05 22:00:00", "row_id": 7}
+    waits = []
+    monkeypatch.setattr(live, "wait_until_over", lambda: waits.append("waited"))
+    monkeypatch.setattr(live, "read_status", lambda: _ENDED)
+    monkeypatch.setattr(
+        live, "read_answer", lambda wait=0.0: waits.append(wait) or said
+    )
+
+    assert _call(capsys, "live", "--wait") == (0, said)
+    assert waits == ["waited", config.LIVE_ANSWER_WAIT_SECONDS]
+
+    said["status"] = "failed"
+    assert _call(capsys, "live", "--wait")[0] == cli.EXIT_FAILED
+
+
+def test_live_wait_answers_from_the_status_when_the_session_left_no_answer(
+    capsys, monkeypatch
+):
+    """One run in a terminal gave its answer there; one that was ended, nowhere."""
+    import live
+
+    monkeypatch.setattr(live, "read_status", lambda: _ENDED)
+    db.init_db()
+    row = db.add_transcription(
+        filename="live 2026-12-05 22-00-00.txt",
+        source_type="audio",
+        model=config.LIVE_MODEL,
+        with_timestamps=True,
+        transcript="(0:01) Dobro veče.",
+    )
+
+    code, answer = _call(capsys, "live", "--wait")
+
+    assert code == 0
+    assert answer == {
+        "status": "stopped",
+        "transcript": _ENDED["transcript"],
+        "source": "capture",
+        "model": config.LIVE_MODEL,
+        "languages": ["sr", "en"],
+        "delay": "low",
+        "who": True,
+        "paragraph_pause": 2.0,
+        "started_at": "2026-12-05 22:00:00",
+        "seconds": 3120.5,
+        "seconds_sent": 1500.0,
+        "paragraphs": 31,
+        "cost_usd": 0.425,
+        "cost_estimated": True,
+        "row_id": row,
+        "title": None,
+        "notices": [],
+        "message": "Stopped by itself: nothing was said for 10 minutes.",
+    }
+
+    # A title the row has (the session asked for one) is said too.
+    db.set_title(row, "Budget review", None, None)
+    assert _call(capsys, "live", "--wait")[1]["title"] == "Budget review"
+
+    # Its status still says "running" and nothing runs: nobody let it finish.
+    killed = {**_ENDED, "state": "running", "message": "", "transcript": ""}
+    monkeypatch.setattr(live, "read_status", lambda: killed)
+    code, answer = _call(capsys, "live", "--wait")
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "without saying how" in answer["message"]
+    assert (answer["transcript"], answer["row_id"]) == (None, None)
+
+
+def test_live_wait_and_stop_together_and_with_nothing_to_wait_for(capsys, monkeypatch):
+    import live
+
+    code, answer = _call(capsys, "live", "--wait")
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "idle")
+    code, answer = _call(capsys, "live", "--stop", "--wait")
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "not_running")
+
+    order = []
+    monkeypatch.setattr(live, "request_stop", lambda: order.append("asked") or True)
+    monkeypatch.setattr(live, "wait_until_over", lambda: order.append("waited"))
+    monkeypatch.setattr(live, "read_status", lambda: _ENDED)
+
+    code, answer = _call(capsys, "live", "--stop", "--wait")
+
+    assert (code, answer["status"], order) == (0, "stopped", ["asked", "waited"])
+
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(live, "wait_until_over", interrupted)
+    code, answer = _call(capsys, "live", "--wait")
+    assert (code, answer["status"]) == (cli.EXIT_PARTIAL, "running")
+    assert answer["session"] == _ENDED
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--status", "--check"],
+        ["--detach", "--wait"],
+        ["--check", "--stop"],
+        ["--status", "--stop", "--wait"],
+        ["--pause", "--resume"],
+        ["--mark", "--status"],
+        ["--mark", "the price", "--pause"],
+        ["--pause", "--stop"],
+        ["--resume", "--wait"],
+    ],
+)
+def test_live_does_one_thing_at_a_time(capsys, live_run, argv):
+    code, answer = _call(capsys, "live", *argv)
+
+    assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+    assert "Give one of --status, --check, --detach, --pause" in answer["message"]
+    assert live_run == []
+
+
+def test_live_pause_resume_and_mark_ask_the_running_session(
+    capsys, live_run, monkeypatch
+):
+    import live
+
+    asked = []
+    session = {"state": "running", "paused": True}
+    monkeypatch.setattr(live, "read_status", lambda: session)
+    monkeypatch.setattr(live, "set_paused", lambda paused: asked.append(paused) or True)
+    monkeypatch.setattr(live, "request_mark", lambda words: asked.append(words) or True)
+
+    code, answer = _call(capsys, "live", "--pause")
+    assert code == cli.EXIT_DONE
+    assert answer == {"status": "paused", "session": session, "message": None}
+    code, answer = _call(capsys, "live", "--resume")
+    assert (code, answer["status"]) == (cli.EXIT_DONE, "resumed")
+    code, answer = _call(capsys, "live", "--mark", "the price")
+    assert (code, answer) == (cli.EXIT_DONE, {"status": "marked", "session": session})
+    _call(capsys, "live", "--mark")
+    assert asked == [True, False, "the price", ""]
+    # None of them starts a session.
+    assert live_run == []
+
+    # The session did not say it had obeyed in the time it was given.
+    monkeypatch.setattr(live, "set_paused", lambda paused: False)
+    code, answer = _call(capsys, "live", "--pause")
+    assert (code, answer["status"]) == (cli.EXIT_DONE, "paused")
+    assert "has not said so yet" in answer["message"]
+
+    monkeypatch.setattr(live, "set_paused", lambda paused: None)
+    monkeypatch.setattr(live, "request_mark", lambda words: False)
+    for option in ("--pause", "--resume", "--mark"):
+        code, answer = _call(capsys, "live", option)
+        assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "not_running")
+
+
+def test_live_takes_the_pause_that_ends_a_paragraph_from_the_settings_or_the_option(
+    capsys, live_run, monkeypatch
+):
+    import live
+
+    _call(capsys, "live")
+    monkeypatch.setenv("LIVE_PARAGRAPH_PAUSE", "2")
+    config.get_settings.cache_clear()
+    _call(capsys, "live")
+    db.init_db()
+    db.set_preference(live.PREFERENCE_PARAGRAPH_PAUSE, "3.5")
+    _call(capsys, "live")
+    code, answer = _call(capsys, "live", "--paragraph-pause", "0.5")
+
+    # The app's own, `.env`, Settings on the page, the option.
+    assert [request.paragraph_pause for request in live_run] == [1.0, 2.0, 3.5, 0.5]
+    assert answer["paragraph_pause"] == 0.5
+
+    for wrong in ("0", "0.2", "9", "nan"):
+        code, answer = _call(capsys, "live", f"--paragraph-pause={wrong}")
+        assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+        assert "--paragraph-pause takes seconds, 0.5 to 5" in answer["message"]
+    assert len(live_run) == 4
+
+    # A session started apart is told the same.
+    started = []
+    monkeypatch.setattr(
+        live, "start_detached", lambda arguments: started.append(arguments)
+    )
+    _call(capsys, "live", "--detach", "--paragraph-pause", "2.5")
+    assert started == [["--quiet", "--max-minutes=240", "--paragraph-pause=2.5"]]

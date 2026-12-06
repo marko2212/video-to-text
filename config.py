@@ -505,12 +505,14 @@ LIVE_LANGUAGES: tuple[str, ...] = (
     "mr", "ms", "ne", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sr",
     "sv", "sw", "ta", "th", "tl", "tr", "uk", "ur", "vi", "zh",
 )  # fmt: skip
-# The languages a live transcript expects unless told otherwise: the owner's
-# meetings are in Serbian, English and Macedonian (his choice, 2026-12-05).
-# Somebody else's go into Settings on the page, or LIVE_LANGUAGES in `.env`,
-# where LIVE_ANY_LANGUAGE stands for "let the model recognise the language"
-# (an empty line there means "not set").
-DEFAULT_LIVE_LANGUAGES: str = "sr,en,mk"
+# The languages a live transcript expects unless told otherwise: none, so the
+# model recognises the language itself. Whose meetings are always in the same
+# few languages names them once in Settings on the page, or as LIVE_LANGUAGES
+# in `.env` (the owner's are kept in his own Settings, not here: three
+# languages as the default of a public repository would make anybody else's
+# meeting come out as one of those three; 2026-12-06). LIVE_ANY_LANGUAGE in
+# `.env` says the same as this default in so many words.
+DEFAULT_LIVE_LANGUAGES: str = ""
 LIVE_ANY_LANGUAGE: str = "any"
 # How long the model waits for context before it writes a word: sooner text
 # against fewer wrong words. OpenAI names no milliseconds for the levels.
@@ -540,7 +542,18 @@ LIVE_PREROLL_MS: int = 400
 # the paragraphs were one or two words, some of them cut off the sentence that
 # followed within a second. The words of an open turn are shown meanwhile (the
 # tail), so the longer wait delays only the moment a paragraph becomes final.
+# That second is the default: the pause is a setting (Settings on the page,
+# LIVE_PARAGRAPH_PAUSE, `live --paragraph-pause`), because how long a speaker
+# stops inside a sentence differs from one to the next (the owner, 2026-12-06,
+# dictating with pauses to think: 13 paragraphs in 1:41, "everything is a new
+# paragraph, and it is not one"). The other two limits stay as they are, so a
+# paragraph still ends once it is LIVE_SOFT_TURN_SECONDS to
+# LIVE_MAX_TURN_SECONDS long, whatever the pause.
 LIVE_PAUSE_MS: int = 1000
+DEFAULT_LIVE_PARAGRAPH_PAUSE: float = LIVE_PAUSE_MS / 1000
+LIVE_PARAGRAPH_PAUSE_MIN: float = 0.5
+LIVE_PARAGRAPH_PAUSE_MAX: float = 5.0
+LIVE_PARAGRAPH_PAUSE_STEP: float = 0.5
 LIVE_SHORT_PAUSE_MS: int = 300
 LIVE_SOFT_TURN_SECONDS: int = 15
 LIVE_MAX_TURN_SECONDS: int = 30
@@ -582,6 +595,18 @@ LIVE_SESSION_MINUTES: float = 50.0
 # A session stops by itself after this long unless told otherwise, so one
 # left running costs at most about $4 (silence costs nothing).
 LIVE_MAX_MINUTES: float = 240.0
+# A session that listens to the computer also ends by itself once nothing has
+# been said for this long: the meeting is over and nobody pressed Stop (the
+# owner's wish, 2026-12-05). Ten minutes, not two or three: silence is not
+# sent, so waiting costs nothing, while a stop in the middle of a meeting
+# (somebody shares a screen and everybody reads; a break) loses the rest of
+# it. Granola waits 15 minutes, Jamie 10, Pluely 5. 0: never. Counted from the
+# speech heard last, by the session's own clock; a stretch OpenAI answered
+# with no words at all is not speech, and the minutes a lost connection was
+# away are not quiet. The small window (live_window.py) warns this long
+# before the stop. It has not seen a real call yet.
+DEFAULT_LIVE_QUIET_STOP_MINUTES: float = 10.0
+LIVE_QUIET_WARNING_MINUTES: float = 2.0
 # Final texts of different turns can arrive out of order; a line waits this
 # long for an earlier one before it is written without it.
 LIVE_ORDER_WAIT_SECONDS: float = 30.0
@@ -624,6 +649,21 @@ LIVE_TRANSCRIPT_PREFIX: str = "live "
 LIVE_LOCK_FILENAME: str = "session.lock"
 LIVE_STATUS_FILENAME: str = "status.json"
 LIVE_STOP_FILENAME: str = "stop"
+# A session is paused while this file is there (the page, the small window or
+# `live --pause` make it, Resume removes it): it goes on running and keeping
+# time, hears nothing and sends nothing. A pause is quiet like any other, so
+# a session forgotten while paused still ends by itself. Whoever asked waits
+# up to LIVE_PAUSE_WAIT_SECONDS for the session to say it has obeyed.
+LIVE_PAUSE_FILENAME: str = "pause"
+LIVE_PAUSE_WAIT_SECONDS: float = 3.0
+# A moment of the meeting is marked by a line added to this file (one line
+# per mark, with the words to put beside it, if any); the session takes the
+# file and writes each as a line of the transcript. LIVE_MARK_TAKEN_FILENAME
+# is the file while the session reads it. The words are cut to
+# LIVE_MARK_MAX_CHARS: a mark is a flag, not a note-taking tool.
+LIVE_MARK_FILENAME: str = "mark"
+LIVE_MARK_TAKEN_FILENAME: str = "mark.taken"
+LIVE_MARK_MAX_CHARS: int = 200
 LIVE_STATUS_INTERVAL_SECONDS: float = 1.0
 # The status file is replaced every second while another process may be
 # reading it: a read or a last write that meets the other side is tried again
@@ -643,10 +683,55 @@ LIVE_START_WAIT_SECONDS: float = 15.0
 # Longer than a session needs to finish: LIVE_FINISH_WAIT_SECONDS for the last
 # text, five seconds for its reader, and the History row.
 LIVE_STOP_WAIT_SECONDS: float = 30.0
+# `live --wait` looks this often whether the session still runs. A session
+# started apart frees its lock before it has written its answer (the History
+# row and, where the AI title is on, the title's request come in between):
+# the answer is waited for at most this long, and only while the session's
+# process is still there; without one the session's last status is reported
+# instead. Three minutes: a title takes seconds, and one that takes longer
+# than this (a network that keeps timing out) is not worth holding the
+# answer for.
+LIVE_WAIT_POLL_SECONDS: float = 0.5
+LIVE_ANSWER_WAIT_SECONDS: float = 180.0
+# `live --check` and "Test the sound" on the page: both devices are listened
+# to for this long, and each one's loudness is said. Nothing is sent or kept.
+# The page runs the check as a command of its own and waits this much longer
+# for its answer than the listening takes.
+LIVE_CHECK_SECONDS: float = 5.0
+LIVE_CHECK_START_SECONDS: float = 20.0
 LIVE_PAGE_REFRESH_SECONDS: float = 1.0
 # The height of the box the growing transcript is shown in, in pixels; it
 # follows the newest text while the reader has not scrolled away from it.
 LIVE_PAGE_TEXT_HEIGHT: int = 420
+# The small window that stays on top while a session runs (live_window.py):
+# the sign that this computer is listening, with a Stop button. It is a
+# process of its own that reads the session's status this often. Started with
+# the session, it waits LIVE_WINDOW_START_SECONDS for the session to be up
+# (longer than a connection may take) and leaves when none came. After a
+# session that was told to stop it stays LIVE_WINDOW_END_SECONDS; after one
+# that ended by itself or failed, until it is closed: that end is news.
+# LIVE_WINDOW_WORDS characters of the newest speech are shown, so that a
+# session that hears nothing is noticed.
+LIVE_WINDOW_REFRESH_MS: int = 1000
+LIVE_WINDOW_START_SECONDS: float = 30.0
+LIVE_WINDOW_END_SECONDS: float = 8.0
+LIVE_WINDOW_WORDS: int = 64
+LIVE_WINDOW_MARGIN: int = 24
+# How long a button of the window says what it has just done ("Copied",
+# "Marked") before it shows its name again.
+LIVE_WINDOW_DONE_SECONDS: float = 2.0
+
+# A switch chosen in Settings on the page is kept in the history database
+# (db.get_preferences) as one of these two words, and comes before what `.env`
+# says. PREFERENCE_SERBIAN_LATIN: write Serbian in Latin script in every
+# transcript, recorded or live (see Settings.serbian_latin).
+PREFERENCE_ON: str = "on"
+PREFERENCE_OFF: str = "off"
+PREFERENCE_SERBIAN_LATIN: str = "serbian_latin"
+
+# The app's icon: the same picture on the desktop shortcut and on the
+# browser's tab (the owner, 2026-12-06: one sign, not two).
+APP_ICON_PATH: Path = BASE_DIR / "assets" / "icon.png"
 
 # Questions about a meeting while it runs (ask.py, the Live tab): a chat
 # model is given the transcript so far and answers from it. The mini model by
@@ -702,12 +787,18 @@ class Settings(BaseSettings):
             (needs the offline backend; on).
         local_fill_model: The local model for that (``medium``).
         live_languages: Languages spoken in live transcripts, as codes separated
-            by commas (``sr,en,mk`` unless set); empty lets the model
-            recognise them, which ``.env`` asks for with ``any``.
+            by commas; empty (the default, also written ``any``) lets the
+            model recognise them.
         live_delay: How long the live model waits before writing a word (one
             of ``LIVE_DELAYS``).
         live_who: Mark each paragraph of a live transcript with who spoke,
             the microphone's side or the speakers' (on).
+        live_paragraph_pause: A paragraph of a live transcript ends after this
+            long a pause in the speech (1).
+        live_quiet_stop_minutes: A live transcript ends by itself after this
+            many minutes without speech (10); 0 for never.
+        live_window: Show the small window with Stop while a live transcript
+            runs (on).
         live_keywords: Names and terms the live model should recognise,
             separated by commas.
         live_prompt: A sentence about the meetings, given to the live model.
@@ -737,7 +828,8 @@ class Settings(BaseSettings):
     # shares the letters that identify Serbian Cyrillic and would be rewritten in
     # Serbian Latin, and a transcript read by another AI needs no single script.
     # On, Serbian Cyrillic is rewritten in Latin (the API picks the script per
-    # chunk, so a long Serbian meeting can alternate between the two).
+    # chunk, so a long Serbian meeting can alternate between the two). Also a
+    # switch in Settings on the page, which comes before this one.
     serbian_latin: bool = Field(default=False)
     # On for the usual local use: the page can list and read any folder of the
     # computer it runs on. Turn it off (ALLOW_LOCAL_FILES=false) wherever other
@@ -755,18 +847,31 @@ class Settings(BaseSettings):
     local_fill: bool = Field(default=True)
     local_fill_model: str = Field(default=DEFAULT_LOCAL_FILL_MODEL)
     # The live transcript. LIVE_LANGUAGES: the languages spoken in the
-    # meetings, as codes separated by commas ("sr,en"), or "any" to leave the
-    # model to recognise them. LIVE_WHO=false: no "Me:" / "Them:" before the
+    # meetings, as codes separated by commas ("sr,en"); not set, or "any", the
+    # model recognises them itself. LIVE_WHO=false: no "Me:" / "Them:" before the
     # paragraphs. LIVE_KEYWORDS: names and terms the model should know, also
-    # separated by commas. LIVE_PROMPT: a sentence about the meetings. The
-    # languages, the delay and the labels are also in Settings on the page,
-    # and what is chosen there is used instead of these.
+    # separated by commas. LIVE_PROMPT: a sentence about the meetings.
+    # LIVE_PARAGRAPH_PAUSE: the pause in the speech that ends a paragraph.
+    # LIVE_QUIET_STOP_MINUTES: the session ends by itself after that many
+    # minutes without speech (0: never). LIVE_WINDOW=false: no small window
+    # while it runs. The languages, the delay, the labels, the pause, the
+    # quiet minutes and the window are also in Settings on the page, and what
+    # is chosen there is used instead of these.
     live_languages: str = Field(default=DEFAULT_LIVE_LANGUAGES)
     live_delay: str = Field(default=DEFAULT_LIVE_DELAY)
     live_who: bool = Field(default=True)
+    live_paragraph_pause: float = Field(
+        default=DEFAULT_LIVE_PARAGRAPH_PAUSE,
+        ge=LIVE_PARAGRAPH_PAUSE_MIN,
+        le=LIVE_PARAGRAPH_PAUSE_MAX,
+    )
+    live_quiet_stop_minutes: float = Field(
+        default=DEFAULT_LIVE_QUIET_STOP_MINUTES, ge=0
+    )
+    live_window: bool = Field(default=True)
     live_keywords: str = Field(default="")
     live_prompt: str = Field(default="")
-    # Not for .env: the page hands the key typed into its sidebar to the live
+    # Not for .env: the page hands the key typed into its Settings to the live
     # session it starts under this name. OPENAI_API_KEY cannot carry it: the
     # session's own load_dotenv(override=True) replaces that one with what
     # .env says, an empty `OPENAI_API_KEY=` line included.
@@ -798,8 +903,8 @@ class Settings(BaseSettings):
         Capitals, spaces and semicolons are a way of typing, not a mistake:
         ``SR; en`` is read as ``sr,en`` (a wrong setting stops the whole app,
         so only a code that really is unknown may do that). ``any`` stands
-        for no language named: an empty line in ``.env`` cannot say that, it
-        means "not set".
+        for no language named, which is also what a line left out or left
+        empty gives.
         """
         codes = [code.lower() for code in split_list(value.replace(";", ","))]
         if codes == [LIVE_ANY_LANGUAGE]:

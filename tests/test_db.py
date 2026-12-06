@@ -149,6 +149,25 @@ def test_preferences_roundtrip_and_overwrite():
     }
 
 
+def test_a_switch_is_what_settings_chose_else_what_it_is_given():
+    # Before any page or command made the tables: what `.env` says holds.
+    assert db.preference_on("serbian_latin", True)
+    assert not db.preference_on("serbian_latin", False)
+
+    db.init_db()
+    assert db.preference_on("serbian_latin", True)
+
+    db.set_preference("serbian_latin", "off")
+    assert not db.preference_on("serbian_latin", True)
+    db.set_preference("serbian_latin", "on")
+    assert db.preference_on("serbian_latin", False)
+
+    # A value that is neither is no choice.
+    db.set_preference("serbian_latin", "perhaps")
+    assert db.preference_on("serbian_latin", True)
+    assert not db.preference_on("serbian_latin", False)
+
+
 def test_a_new_title_replaces_the_old_one_with_its_cost():
     db.init_db()
     record_id = db.add_transcription(

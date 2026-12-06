@@ -31,6 +31,15 @@ Legend: `[x]` done and checked as described, `[~]` in progress, `[ ]` not starte
 Committed on the owner's word on 2026-12-05 (20:08; the settings and "who speaks" at
 20:39) and pushed.
 
+Added on the night of 2026-12-05: a session that ends by itself, is
+started apart and waited for from the command line, shows a small window with Stop, and
+a test of the sound (the log's third line; §3.4). Added on 2026-12-06: no languages by
+default, the AI title when a session ends, History as the
+last tab (the log's second line); and later that morning the pause that ends a
+paragraph as a setting, Pause and Mark, the settings on a tab of their own (the log's
+first line). All three were committed together on the owner's word of 2026-12-06
+10:55 (one commit: they changed the same files); the push waits for his word.
+
 **What is left is the owner's** (PROJECT.md §5, "The first real use of the live
 transcript"): sound really played while somebody speaks, a real call, real Serbian
 speech. §3 below is the plan as it was written on 2026-12-04; where the review changed
@@ -39,10 +48,64 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-06 10:35 **The pause that ends a paragraph, Pause and Mark, Settings on a
+  tab** (the owner's word at 09:38, after dictating to it: 13 paragraphs in 1:41). The
+  pause detector's pause is a setting (`LiveRequest.paragraph_pause`, 0.5 to 5 s,
+  default 1; Settings, `LIVE_PARAGRAPH_PAUSE`, `--paragraph-pause`); the limits at 15 s
+  and 30 s stay. A session is paused through a `pause` file and a moment marked through
+  a `mark` file, both in the state folder beside `stop`; while paused the sound only
+  moves the clock, the open turn ends at the pause, and a pause counts as quiet. The
+  transcript gets `⏸️`, `▶️` and `📌` lines, each written after every turn that began
+  before it. The status carries `paused` and `paragraph_pause`; `--pause`, `--resume`
+  and `--mark [TEXT]` answer `paused`, `resumed`, `marked`. The sound check answers
+  device by device (`parts`, what was heard first). The small window has Pause, Mark
+  and Copy all (through Windows' clipboard: Tk's was empty once the window had
+  closed). On the page the settings are a fourth tab, the last session is one closed
+  line when the page is opened anew, and `rename` takes a live transcript's entry.
+  Tried with a pretend connection: by commands, in the window, on the page. 784
+  tests; 47 bugs put back, each caught. Reasons: PROJECT.md §3 Live transcript, from
+  "Settings is a tab of its own" on.
+- 2026-12-06 09:20 **No languages by default, a title when a session ends, History
+  last** (the owner's word at 08:54: "do all the proposals"). `DEFAULT_LIVE_LANGUAGES`
+  is empty (the owner's `sr, en, mk` are in his own Settings); a session's command asks
+  for the AI title after its History row, when that setting is on or `--title` is
+  given, and its answer carries `title` and `notices`; `live --wait` waits for the
+  answer up to three minutes, and only while the session's process is there; the tabs
+  are Transcribe, Live, History, and the sidebar is shorter. Tried with a pretend
+  connection and a made-up title: the wait returned with the title 20 s after the
+  start of a ten-second recording, and 2 s after a session's process was killed. 744
+  tests; fifteen bugs put back, each caught. Reasons: PROJECT.md §3 Live transcript,
+  the last four entries.
+- 2026-12-05 22:45 **A session that can be left alone (candidates A1 to A4 of the
+  research, on the owner's word at 22:10).** It ends by itself after ten minutes
+  without speech (`--stop-after-quiet`, Settings, `LIVE_QUIET_STOP_MINUTES`; the status
+  carries `quiet_seconds` and `quiet_stop_minutes`); `live --detach` starts it as a
+  process of its own and `live --wait` returns when it is over, with its result; a
+  small window (`live_window.py`, its own process, found by the status's new `pid`)
+  shows that it listens and has Stop; `live --check` and **Test the sound** say what
+  the speakers and the microphone give. Built in a copy, 732 tests (677 before), both
+  full runs; tried on this laptop's devices with a pretend connection: started apart,
+  seen from another command, ended by itself after 31 s with `--stop-after-quiet 0.5`;
+  the window photographed in each state, missing from a screen grab once it is taken
+  out of capture, and no longer taking the keyboard (it did, at first). §3.4 below
+  has the command as it is now; the reasons are in PROJECT.md §3 "Live transcript",
+  the last five entries. Not tried: a real call, Claude's app closed while a session
+  runs, Teams' own sharing.
+- 2026-12-05 21:05 **Research on what to take next; two checks of the clock; nothing
+  built.** Asked by the owner: which functions of Cluely, Claude and the open tools are
+  worth having here. The answer and the list of candidates (a stop after quiet minutes,
+  the session as its own process from the command line, a sign that it runs, a sound
+  check, preset questions, marks, the session's sound kept) are in
+  `live-features-research-2026-12-05.md`; PROJECT.md §5 P5 carries the list. Checked on
+  the way: ten minutes of silence in a session give the next paragraph the time
+  `(10:06)` and send nothing (fake connection); on this laptop's real devices the
+  session's clock stayed 0.00 s behind the wall clock over five minutes. Found: no
+  session ends by itself short of four hours, and the registry does not show who holds
+  the microphone on this Windows build.
 - 2026-12-05 20:33 **Who speaks, and the settings in the sidebar.** Each paragraph
   begins with `Me:`, `Them:` or `Both:`, told from which of the two devices was loud
   (§3.2), and a turn ends where the other side takes over. The languages (`sr, en, mk`
-  unless set), the model's delay and the labels are in Settings in the sidebar, kept in
+  unless set; none unless set since 2026-12-06), the model's delay and the labels are in Settings in the sidebar, kept in
   the `preferences` table, and the command line reads them too (`live.chosen_settings`):
   this replaces "the tab remembers the last start" of 19:59. New: `--who` / `--no-who`,
   `LIVE_WHO`, `LIVE_LANGUAGES=any`, `who` in the status and the answer. 677 tests,
@@ -297,6 +360,25 @@ about 13 seconds of audio billed, roughly $0.004.
 - Price $0.017 per minute of audio sent; a Realtime session lasts at most 60 minutes
   (OpenAI's Realtime guide), so a long meeting needs a reconnect.
 
+**Added 2026-12-05, from OpenAI's documentation** (read by a researcher and opened a
+second time by a checking reader; not probed against the API; the reference page is
+about a million characters and only its first tenth was read):
+- The list `languages` is supported by `gpt-transcribe` and `gpt-live-transcribe`; the
+  single `language` belongs to the older models, and the two are not to be sent
+  together.
+- The sentence that naming the language "will improve accuracy and latency" stands
+  beside the single `language`. For the list nothing is promised, and no page says what
+  the live model does when no language is named.
+- `gpt-live-transcribe` "doesn't return detected-language predictions"
+  (`gpt-transcribe` does), so the app cannot learn from the session which language a
+  stretch was taken for.
+- The prompt may be used for "selecting a preferred writing system for a language":
+  a way to ask for Serbian in Latin script at the source, beside `SERBIAN_LATIN`, which
+  rewrites afterwards. Not tried.
+- The guide says to test code-switching and each target language oneself.
+- What the owner's own session showed without languages named, and why the list stays:
+  `live-features-research-2026-12-05.md` §1.1.
+
 **The environment, same evening:** `websockets` is not installed (tornado is, through
 Streamlit); numpy and `audioop` (the `audioop-lts` backport) are; PyAudioWPatch is not;
 GNU Make 4.4.1 and uv 0.8.13 are available; the owner's app was not running (nothing on
@@ -339,6 +421,7 @@ frames.
 | `live.py` (new) | Everything above, UI-free and Streamlit-free: the pause detector, the mixer, the two sources, the session with OpenAI, the transcript writer, the session's status and stop files, `run()` |
 | `ask.py` (new, M3) | One chat request that answers a question from a transcript; returns the text and a usage record |
 | `cli.py` | The `live` command |
+| `live_window.py` (new, 2026-12-05 22:45) | The small window of a running session: its own process, reads the status, has Stop |
 | `config.py` | Every constant of the above; settings `LIVE_LANGUAGES`, `LIVE_DELAY`, `LIVE_KEYWORDS`, `LIVE_PROMPT` |
 | `exceptions.py` | `LiveError` |
 | `app.py` | UI only: the Live tab, which starts `cli.py live` as its own process and reads the status and the transcript file |
@@ -403,13 +486,51 @@ cli.py live                       # capture this computer's sound until stopped
         [--no-microphone]         # only what the speakers play
         [--out FILE]              # default: data/live/live <date time>.txt
         [--max-minutes N]         # stop by itself after N minutes (default 240)
+        [--stop-after-quiet M]    # stop by itself after M minutes without speech
+                                  #   (default 10; 0: never)        [2026-12-05 22:45]
+        [--window | --no-window]  # the small window with Stop      [2026-12-05 22:45]
+        [--title | --no-title]    # an AI title when it ends, or none (default: the
+                                  #   AI title setting of the page)  [2026-12-06]
+        [--paragraph-pause S]     # a paragraph ends after S seconds of quiet
+                                  #   (default 1; 0.5 to 5)          [2026-12-06]
+        [--detach]                # start it as a process of its own and return
+cli.py live --pause               # hear nothing until --resume      [2026-12-06]
+cli.py live --resume              # listen again
+cli.py live --mark [TEXT]         # a line in the transcript at this moment
 cli.py live --stop                # ask the running session to finish
 cli.py live --status              # is one running, where is its text, minutes, cost
+cli.py live --wait                # return when it has ended, with its result
+cli.py live --stop --wait         # both, in one command
+cli.py live --check               # five seconds: what do the speakers and the
+                                  #   microphone give; sends nothing
 ```
 
-- Without `--language`, `--delay` or `--who`: what Settings on the page keep
-  (`preferences` table), then `.env` (`LIVE_LANGUAGES`, where `any` means no language
-  named; `LIVE_DELAY`; `LIVE_WHO`), then `sr, en, mk`, `low`, on.
+- Added on 2026-12-05 22:45 (PROJECT.md §3 says why each is the way it is): the status
+  file also carries `pid` (the session's process), `quiet_seconds` and
+  `quiet_stop_minutes`; `--detach` answers `started` with the session's status;
+  `--wait` passes on the answer a session started apart left in `temp/live/process.json`
+  (taken only when its `started_at` is the latest status's), else makes the same answer
+  from the last status, and answers `failed` for a session that ended without saying
+  how; `--check` answers `checked` with `speakers` and `microphone` (`device`, `heard`,
+  `loud_seconds`, `peak_rms`, `peak_dbfs`) and a `message`. A session that ended by
+  itself is `stopped` with a `message` that says so.
+- Without `--language`, `--delay`, `--who`, `--stop-after-quiet` or `--window`: what
+  Settings on the page keep (`preferences` table), then `.env` (`LIVE_LANGUAGES`, where
+  `any` means no language named; `LIVE_DELAY`; `LIVE_WHO`; `LIVE_QUIET_STOP_MINUTES`;
+  `LIVE_WINDOW`), then any language, `low`, on, 10, on (until 2026-12-06 the app's own
+  languages were `sr, en, mk`).
+- Added on 2026-12-06: the answer of a session, and of `--wait`, carries `title` (null
+  unless the AI title was asked for and made) and `notices` (why there is no title,
+  when one was asked for). The title is asked for after the session's lock is free, so
+  `--wait` waits for the answer (`LIVE_ANSWER_WAIT_SECONDS`, three minutes) for as
+  long as the process named by the status's `pid` is there.
+- Added later on 2026-12-06: the status and the answer carry `paragraph_pause`, the
+  status also `paused`; `--pause` and `--resume` answer `paused` / `resumed` once the
+  status agrees (up to `LIVE_PAUSE_WAIT_SECONDS`, else with a `message` that it has
+  not yet), `--mark` answers `marked`, and all three `not_running` (exit code 4)
+  without a session; `--check` also returns `parts` (one entry a device: `side`,
+  `level` of `ok`, `note` or `problem`, `message`), what was heard first. Without
+  `--paragraph-pause`: Settings, then `LIVE_PARAGRAPH_PAUSE`, then 1.
 - Progress (standard error): one line per final paragraph, so a terminal shows the text.
 - Result (standard output), one JSON object: `status` (`done`, `stopped`, `failed`,
   `running`, `idle`, `stop_requested`, `not_running`), `transcript`, `source`, `model`,
@@ -424,8 +545,11 @@ cli.py live --status              # is one running, where is its text, minutes, 
 
 - A third tab, "Live". Idle: names and terms, microphone on or off, one line that says
   the languages, the delay and whether who speaks is marked, and Start. Those three are
-  set in the sidebar's Settings, under "Live transcript", and stored when changed.
-  Running: Stop, the time, minutes sent, cost so far, and the transcript in `st.code`
+  set in Settings, under "Live transcript", and stored when changed (a sidebar until
+  2026-12-06, since then the fourth tab, where the pause that ends a paragraph, the
+  quiet minutes and the small window are set too).
+  Running: Stop (since 2026-12-06 with Pause or Resume, and Mark, in one row, inside
+  the part that redraws itself), the time, minutes sent, cost so far, and the transcript in `st.code`
   inside a fragment redrawn every second (measured: the selection survives and grows; it
   has a copy button), with the unfinished tail under it.
 - Under the transcript: `st.chat_input`. A question is answered by a chat model

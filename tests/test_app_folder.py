@@ -494,24 +494,24 @@ def test_the_choice_stays_when_its_length_appears(folder, lengths):
     assert not test.warning
 
 
-def test_cleaning_up_is_offered_in_the_sidebar_with_the_space_it_frees(folder):
+def test_cleaning_up_is_offered_in_settings_with_the_space_it_frees(folder):
     test = _pick(_in_folder_mode(folder), folder / "call.wav")
     uploads = config.get_settings().upload_dir
     (uploads / "old call.amr").write_bytes(b"a" * 300_000)
 
     test.run()
 
-    assert [b.label for b in test.sidebar.button] == ["Clean temporary files"]
-    assert not [b for b in test.main.button if "Clean" in b.label]
-    assert "**0.3 MB** in use." in [c.value for c in test.sidebar.caption]
+    assert [b.label for b in test.tabs[-1].button] == ["Clean temporary files"]
+    assert not [b for b in test.tabs[0].button if "Clean" in b.label]
+    assert "**0.3 MB** in use." in [c.value for c in test.tabs[-1].caption]
 
-    test.sidebar.button[0].click().run()
+    test.tabs[-1].button[0].click().run()
     assert (uploads / "old call.amr").exists()  # it asks first
-    next(b for b in test.sidebar.button if b.label == "Yes, clean up").click().run()
+    next(b for b in test.tabs[-1].button if b.label == "Yes, clean up").click().run()
 
     assert not (uploads / "old call.amr").exists()
-    assert "Nothing to clean." in [c.value for c in test.sidebar.caption]
-    assert any("cleaned" in s.value for s in test.sidebar.success)
+    assert "Nothing to clean." in [c.value for c in test.tabs[-1].caption]
+    assert any("cleaned" in s.value for s in test.tabs[-1].success)
 
 
 def test_a_recording_picked_from_a_list_drawn_before_its_length_stays_chosen(
@@ -560,4 +560,4 @@ def test_the_space_shown_includes_what_this_click_prepared(folder, monkeypatch):
 
     test = _pick(_in_folder_mode(folder), folder / "meeting.mkv")
 
-    assert "**0.4 MB** in use." in [c.value for c in test.sidebar.caption]
+    assert "**0.4 MB** in use." in [c.value for c in test.tabs[-1].caption]

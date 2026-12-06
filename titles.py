@@ -4,8 +4,10 @@ After a run, a chat model reads the transcript and names it in a few words, in
 the language the speakers use. The title is stored beside the original file
 name, never over it: the title mode (see :mod:`config`) only decides how the two
 are shown in History and in the names of downloaded files, so changing the mode
-applies to earlier rows as well and never pays for a title twice. Like the rest
-of the pipeline this module is UI-agnostic.
+applies to earlier rows as well and never pays for a title twice. A transcript
+that is already in History gets its title with :func:`title_saved` (the button
+there, and a live transcript when its session ends). Like the rest of the
+pipeline this module is UI-agnostic.
 
 The smallest model does not always keep to the transcript's language: an English
 meeting got a Chinese title. So the script the transcript is written in is
@@ -13,12 +15,14 @@ counted here, named in a reminder after the transcript, and a title in a script
 the transcript never uses is sent back once to be written again.
 """
 
+import json
 import unicodedata
 from collections import Counter
 from typing import Any
 
 from openai import OpenAIError
 
+import db
 import openai_api
 import usage
 from config import (
@@ -308,6 +312,45 @@ def _failed(reason: str, spent: list[dict[str, Any]]) -> TitleError:
     error = TitleError(reason)
     error.usage_records = list(spent)
     return error
+
+
+def title_saved(record_id: int, api_key: str, model: str) -> tuple[str | None, str]:
+    """Ask for the AI title of a transcript in History and store it with its cost.
+
+    For a transcript that is already saved: the button in History, and a live
+    transcript when its session ends. What the request cost is added to the
+    row's cost whether or not a title came back, since it was paid either way.
+    Rows saved before costs were recorded keep no cost: the title's alone
+    would read as the price of the whole transcript.
+
+    Args:
+        record_id: The transcription id.
+        api_key: OpenAI API key.
+        model: Chat model name (see ``TITLE_MODELS``).
+
+    Returns:
+        The new title and an empty text; or ``None`` and why there is none
+        (the row keeps the title it had).
+    """
+    row = db.get_transcription(record_id)
+    if row is None:
+        return None, "the entry is no longer in History"
+    title, problem = row["title"], ""
+    try:
+        title, records = make_title(row["transcript"], api_key, model)
+    except AppError as exc:
+        records = list(getattr(exc, "usage_records", None) or [])
+        problem = str(exc)
+    cost_usd, usage_json = row["cost_usd"], row["usage_json"]
+    if records and usage_json:
+        try:
+            cost = usage.add_to_cost(json.loads(usage_json), "title", records)
+        except (ValueError, AttributeError):
+            cost = None
+        if cost is not None:
+            cost_usd, usage_json = cost["cost_usd"], json.dumps(cost)
+    db.set_title(record_id, title, cost_usd, usage_json)
+    return (None, problem) if problem else (title, "")
 
 
 def estimate_cost_per_hour(model: str) -> float | None:

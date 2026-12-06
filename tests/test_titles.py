@@ -1,10 +1,13 @@
 """Tests for the AI title: cleaning, the request, and how titles are shown."""
 
+import json
+
 import httpx
 import openai
 import pytest
 
 import config
+import db
 import openai_api
 import titles
 from exceptions import OpenAIAccountError, TitleError
@@ -304,3 +307,112 @@ def test_every_offered_title_model_has_a_price():
 def test_an_hour_of_title_costs_under_a_cent_on_the_default_model():
     assert titles.estimate_cost_per_hour(config.DEFAULT_TITLE_MODEL) < 0.01
     assert titles.estimate_cost_per_hour("some-future-model") is None
+
+
+# --- a title for a transcript that is already in History ----------------------
+
+_SPENT = {
+    "kind": "title",
+    "model": "gpt-5.4-nano",
+    "input_tokens": 3_000,
+    "output_tokens": 5,
+    "cost_usd": 0.001,
+    "estimated": False,
+}
+
+
+def _saved_row(with_cost: bool = True) -> int:
+    """A live transcript in History, as its session saves it."""
+    db.init_db()
+    cost = {
+        "provider": config.PROVIDER_OPENAI,
+        "transcription": {"requests": 2, "seconds": 60.0, "cost_usd": 0.017},
+        "vision": None,
+        "title": None,
+        "cost_usd": 0.017,
+        "estimated": True,
+    }
+    return db.add_transcription(
+        filename="live 2026-12-06 09-00-00.txt",
+        source_type="audio",
+        model=config.LIVE_MODEL,
+        with_timestamps=True,
+        transcript="(0:01) Me: We went over the budget.",
+        cost_usd=0.017 if with_cost else None,
+        usage_json=json.dumps(cost) if with_cost else None,
+    )
+
+
+def test_a_saved_transcript_gets_its_title_and_the_title_s_cost(monkeypatch):
+    row = _saved_row()
+    asked = []
+
+    def name_it(transcript, api_key, model):
+        asked.append((transcript, api_key, model))
+        return "Budget review", [dict(_SPENT)]
+
+    monkeypatch.setattr(titles, "make_title", name_it)
+
+    assert titles.title_saved(row, "key", "gpt-5.4-nano") == ("Budget review", "")
+
+    saved = db.get_transcription(row)
+    assert asked == [("(0:01) Me: We went over the budget.", "key", "gpt-5.4-nano")]
+    assert saved["title"] == "Budget review"
+    assert saved["cost_usd"] == pytest.approx(0.018)
+    cost = json.loads(saved["usage_json"])
+    assert cost["title"]["requests"] == 1
+    assert cost["transcription"]["cost_usd"] == 0.017
+
+
+def test_a_title_that_fails_keeps_the_one_before_and_counts_what_was_paid(
+    monkeypatch,
+):
+    row = _saved_row()
+    db.set_title(row, "Earlier title", 0.017, db.get_transcription(row)["usage_json"])
+    failure = TitleError("OpenAI returned no title")
+    failure.usage_records = [dict(_SPENT)]
+
+    def fail(*args):
+        raise failure
+
+    monkeypatch.setattr(titles, "make_title", fail)
+
+    said = titles.title_saved(row, "key", "gpt-5.4-nano")
+
+    assert said == (None, "OpenAI returned no title")
+    saved = db.get_transcription(row)
+    assert saved["title"] == "Earlier title"
+    assert saved["cost_usd"] == pytest.approx(0.018)
+
+    # A key that is refused was not paid for: the row stays as it was.
+    def refuse(*args):
+        raise OpenAIAccountError("The key was refused.")
+
+    monkeypatch.setattr(titles, "make_title", refuse)
+
+    assert titles.title_saved(row, "key", "gpt-5.4-nano")[0] is None
+    again = db.get_transcription(row)
+    assert (again["title"], again["cost_usd"]) == ("Earlier title", saved["cost_usd"])
+
+
+def test_a_row_without_a_cost_gets_a_title_and_no_cost_and_a_missing_row_nothing(
+    monkeypatch,
+):
+    row = _saved_row(with_cost=False)
+    monkeypatch.setattr(
+        titles, "make_title", lambda *args: ("Budget review", [dict(_SPENT)])
+    )
+
+    assert titles.title_saved(row, "key", "gpt-5.4-nano")[0] == "Budget review"
+
+    saved = db.get_transcription(row)
+    # The title's cost alone would read as the price of the whole transcript.
+    assert (saved["title"], saved["cost_usd"], saved["usage_json"]) == (
+        "Budget review",
+        None,
+        None,
+    )
+    assert titles.title_saved(row + 99, "key", "gpt-5.4-nano") == (
+        None,
+        "the entry is no longer in History",
+    )

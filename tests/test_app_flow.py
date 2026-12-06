@@ -234,7 +234,7 @@ def test_history_entries_stay_closed_and_unloaded():
         )
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
 
-    assert len(test.expander) == 3
+    assert len(test.main.expander) == 3
     # Nothing inside a closed entry is built: no text boxes, no downloads.
     assert not test.text_area
 
@@ -1166,7 +1166,7 @@ def test_a_run_with_a_thin_part_warns_and_history_repeats_it(monkeypatch):
     from streamlit.proto.WidgetStates_pb2 import WidgetState
 
     fresh = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    [entry] = fresh.expander
+    [entry] = fresh.main.expander
     states = fresh._tree.get_widget_states()
     states.widgets.append(WidgetState(id=entry.proto.id, bool_value=True))
     fresh._run(states)
@@ -1246,7 +1246,7 @@ def test_parts_local_whisper_filled_are_not_warned_about_and_history_says_so(
     from streamlit.proto.WidgetStates_pb2 import WidgetState
 
     fresh = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
-    [entry] = fresh.expander
+    [entry] = fresh.main.expander
     states = fresh._tree.get_widget_states()
     states.widgets.append(WidgetState(id=entry.proto.id, bool_value=True))
     fresh._run(states)
@@ -1656,14 +1656,14 @@ def test_cleaning_up_asks_once_and_cancel_keeps_the_files():
 
     assert (uploads / "talk.wav").exists()  # only asked so far
     assert any("Delete all working files now?" in w.value for w in test.warning)
-    labels = [b.label for b in test.sidebar.button]
+    labels = [b.label for b in test.tabs[-1].button]
     # Cancel first, where the button was: a double click lands on it.
     assert labels == ["Cancel", "Yes, clean up"]
 
     next(b for b in test.button if b.label == "Cancel").click().run()
 
     assert (uploads / "talk.wav").exists()
-    assert [b.label for b in test.sidebar.button] == ["Clean temporary files"]
+    assert [b.label for b in test.tabs[-1].button] == ["Clean temporary files"]
 
 
 def test_the_count_and_the_file_number_follow_the_queue(monkeypatch):

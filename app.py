@@ -49,6 +49,7 @@ import vision
 import waveform
 from config import (
     ANSWER_MODELS,
+    APP_ICON_PATH,
     AUDIO_FORMATS,
     BROWSER_UNPLAYABLE_AUDIO,
     CHECKPOINT_MAX_AGE_DAYS,
@@ -64,14 +65,22 @@ from config import (
     FRAME_MAX_INTERVAL_SECONDS,
     FRAME_MIN_INTERVAL_SECONDS,
     JOB_WATCHDOG_SECONDS,
+    LIVE_CHECK_SECONDS,
     LIVE_DELAYS,
     LIVE_LANGUAGES,
+    LIVE_MAX_MINUTES,
     LIVE_PAGE_REFRESH_SECONDS,
     LIVE_PAGE_TEXT_HEIGHT,
+    LIVE_PARAGRAPH_PAUSE_MAX,
+    LIVE_PARAGRAPH_PAUSE_MIN,
+    LIVE_PARAGRAPH_PAUSE_STEP,
     LIVE_PRICE_PER_MINUTE,
     LOCAL_BATCH_SIZE,
     LOCAL_MODEL_SIZES_MB,
     LOCAL_MODELS,
+    PREFERENCE_OFF,
+    PREFERENCE_ON,
+    PREFERENCE_SERBIAN_LATIN,
     PREVIEW_ABOVE_MB,
     PROVIDER_LOCAL,
     PROVIDER_OPENAI,
@@ -234,7 +243,7 @@ def _digest_if_any(path: Path | None) -> str | None:
 
 
 def resolve_openai_key() -> str | None:
-    """Return the OpenAI key from settings (.env) or the sidebar field, if any.
+    """Return the OpenAI key from settings (.env) or the Settings tab's field, if any.
 
     Returns:
         The API key string, or ``None`` if none has been provided.
@@ -242,33 +251,66 @@ def resolve_openai_key() -> str | None:
     return get_settings().openai_api_key or st.session_state.get("openai_api_key_ui")
 
 
-def render_sidebar(disabled: bool) -> None:
-    """Render the sidebar; offer an API key field when none is set via the env.
+def render_settings_tab(disabled: bool) -> Any:
+    """Render the Settings tab: what is chosen once and kept from then on.
+
+    A tab of its own, the last one, instead of a sidebar (the owner,
+    2026-12-06): the sidebar had grown crowded, half of it was folded away,
+    and it took a fifth of the page from every other tab. Here everything
+    stands in the open, in two columns. A change is saved as it is made.
+
+    Args:
+        disabled: True while a job runs, so a change cannot stop it.
+
+    Returns:
+        The box for the working files, which is filled at the end of the
+        run (:func:`render_working_files`).
+    """
+    st.subheader(":material/settings: Settings")
+    st.caption(
+        "Kept on this computer and used from the next transcript on; each "
+        "change is saved as it is made."
+    )
+    left, right = st.columns(2, gap="medium")
+    with left:
+        with st.container(border=True):
+            render_key_setting(disabled)
+        with st.container(border=True):
+            render_title_settings(disabled)
+        with st.container(border=True):
+            render_script_settings(disabled)
+    with right:
+        if _local_files_allowed():
+            # Offered where the Live tab is.
+            with st.container(border=True):
+                render_live_settings(disabled)
+        return st.container(border=True)
+
+
+def render_key_setting(disabled: bool) -> None:
+    """Say where the OpenAI key comes from; offer a field when ``.env`` has none.
 
     Args:
         disabled: True while a job runs, so editing the key cannot stop it.
     """
-    with st.sidebar:
-        st.header(":material/settings: Settings")
-        if get_settings().openai_api_key:
-            st.success("OpenAI API key loaded from environment.")
-        else:
-            st.text_input(
-                "OpenAI API key",
-                type="password",
-                key="openai_api_key_ui",
-                placeholder="sk-...",
-                disabled=disabled,
-                help=(
-                    "Needed only for the OpenAI API provider. Stored only for "
-                    "this session — never written to disk. Set `OPENAI_API_KEY` "
-                    "in a `.env` file to load it automatically every run."
-                ),
-            )
-        render_title_settings(disabled)
-        if _local_files_allowed():
-            # Offered where the Live tab is.
-            render_live_settings(disabled)
+    if get_settings().openai_api_key:
+        # One small line, not a green box: it is the usual state (the owner,
+        # 2026-12-05).
+        st.markdown("**:material/key: OpenAI API key**")
+        st.caption("Loaded from `.env`.")
+        return
+    st.text_input(
+        "OpenAI API key",
+        type="password",
+        key="openai_api_key_ui",
+        placeholder="sk-...",
+        disabled=disabled,
+        help=(
+            "Needed only for the OpenAI API provider. Stored only for "
+            "this session — never written to disk. Set `OPENAI_API_KEY` "
+            "in a `.env` file to load it automatically every run."
+        ),
+    )
 
 
 def _format_size(size: int) -> str:
@@ -291,16 +333,16 @@ def _format_size(size: int) -> str:
 def render_working_files(disabled: bool) -> None:
     """Say how much space the working files take, and offer to delete them now.
 
-    In the sidebar, apart from the steps of a transcription: copies a day old
-    go by themselves when the page is opened, so the button is rarely needed,
-    and it also deletes saved parts of unfinished runs — nothing to have next
-    to Start. Drawn after the page, so the size includes what this run
-    prepared (an extracted WAV).
+    On the Settings tab, apart from the steps of a transcription: copies a
+    day old go by themselves when the page is opened, so the button is rarely
+    needed, and it also deletes saved parts of unfinished runs — nothing to
+    have next to Start. Drawn after the page, so the size includes what this
+    run prepared (an extracted WAV).
 
     Args:
         disabled: True while a job runs.
     """
-    st.subheader(":material/cleaning_services: Working files")
+    st.markdown("**:material/cleaning_services: Working files**")
     size = checkpoints.working_files_size()
     st.caption(f"**{_format_size(size)}** in use." if size else "Nothing to clean.")
     # A live transcript keeps its lock and status in temp/ as well.
@@ -365,7 +407,7 @@ _PREFERENCES: dict[str, tuple[list[str] | None, str]] = {
     "title_model": (TITLE_MODELS, DEFAULT_TITLE_MODEL),
     "source": (list(SOURCES), SOURCE_UPLOAD),
     "recordings_folder": (None, ""),
-    # What every live transcript starts with (Settings, in the sidebar).
+    # What every live transcript starts with (the Settings tab).
     # Until one is chosen there it is what `.env` says (the caller gives that
     # as the default). The command line reads the same three
     # (`live.chosen_settings`).
@@ -407,7 +449,7 @@ def _title_preferences() -> tuple[str, str]:
 
 
 def _save_preference(key: str) -> None:
-    """Store a sidebar preference as soon as it changes (a widget callback).
+    """Store a Settings choice as soon as it changes (a widget callback).
 
     Args:
         key: The widget's session-state key, also the preference name.
@@ -415,14 +457,55 @@ def _save_preference(key: str) -> None:
     db.set_preference(key, st.session_state[key])
 
 
-def render_title_settings(disabled: bool) -> None:
-    """Offer the AI title mode and model; both are kept across sessions.
+def _save_serbian_latin() -> None:
+    """Store whether Serbian is written in Latin script (a widget callback)."""
+    value = PREFERENCE_ON if st.session_state.serbian_latin_box else PREFERENCE_OFF
+    db.set_preference(PREFERENCE_SERBIAN_LATIN, value)
+
+
+def render_script_settings(disabled: bool) -> None:
+    """Offer to write Serbian in Latin script; kept across sessions.
+
+    What ``SERBIAN_LATIN`` in ``.env`` says holds until it is chosen here (the
+    owner, 2026-12-06: a live transcript of one speaker came out partly in
+    Cyrillic and partly in Latin, and the switch was in ``.env`` only).
 
     Args:
         disabled: True while a job runs, so a change cannot stop it.
     """
-    _title_preferences()
-    st.subheader(":material/label: AI title")
+    st.markdown("**:material/translate: Serbian script**")
+    st.session_state.setdefault(
+        "serbian_latin_box",
+        db.preference_on(PREFERENCE_SERBIAN_LATIN, get_settings().serbian_latin),
+    )
+    st.checkbox(
+        "Write Serbian in Latin script",
+        key="serbian_latin_box",
+        on_change=_save_serbian_latin,
+        disabled=disabled,
+        help=(
+            "The models choose the script themselves, so one meeting can come "
+            "out partly in Cyrillic and partly in Latin. On, Serbian Cyrillic "
+            "is rewritten in Latin in every transcript made from now on, "
+            "recorded or live. Macedonian shares the letters Serbian is "
+            "recognised by and is rewritten too: leave this off if your "
+            "meetings are also in Macedonian and it should stay in Cyrillic. "
+            "Russian and Bulgarian are left alone."
+        ),
+    )
+
+
+def render_title_settings(disabled: bool) -> None:
+    """Offer the AI title mode and model; both are kept across sessions.
+
+    The model is drawn only while titles are on: off, there is nothing to
+    choose (the owner, 2026-12-05: "Settings is getting crowded").
+
+    Args:
+        disabled: True while a job runs, so a change cannot stop it.
+    """
+    _, model = _title_preferences()
+    st.markdown("**:material/label: AI title**")
     mode = st.radio(
         "Name each transcript from its content",
         options=list(TITLE_MODES),
@@ -433,23 +516,31 @@ def render_title_settings(disabled: bool) -> None:
         disabled=disabled,
         help=(
             "After each run a chat model reads the transcript and writes a short "
-            "title. **Replace** shows the title instead of the file name; **Add** "
+            "title; a live transcript gets its title when it is stopped. "
+            "**Replace** shows the title instead of the file name; **Add** "
             "shows `file name - title`. Used in History and for downloaded files; "
             "the original file name is kept, so changing this applies to earlier "
             "transcripts too."
         ),
     )
+    if mode == TITLE_MODE_OFF:
+        # A widget that is not drawn loses its state: assigning the key to
+        # itself keeps the chosen model in the session meanwhile (the button
+        # in History uses it also while titles are off).
+        st.session_state.title_model = model
+        return
     model = st.selectbox(
         "Title model",
         options=TITLE_MODELS,
         key="title_model",
         on_change=_save_preference,
         args=("title_model",),
-        disabled=disabled or mode == TITLE_MODE_OFF,
-        help="Uses your OpenAI key, after OpenAI and Local runs alike.",
+        disabled=disabled,
+        help=(
+            "Uses your OpenAI key, after OpenAI and Local runs and after live "
+            "transcripts alike."
+        ),
     )
-    if mode == TITLE_MODE_OFF:
-        return
     per_hour = titles.estimate_cost_per_hour(model)
     if per_hour:
         st.caption(
@@ -479,8 +570,8 @@ def _live_settings() -> tuple[str, str, bool]:
     """Return what every live transcript starts with, loading the stored choice.
 
     Kept across sessions like the AI title's settings. Until something is
-    chosen in the sidebar they are what ``.env`` says, and without that the
-    app's own defaults.
+    chosen on the Settings tab they are what ``.env`` says, and without that
+    the app's own defaults.
 
     Returns:
         The languages as typed (codes separated by commas; empty for any
@@ -502,7 +593,7 @@ def _save_live_languages() -> None:
     """Store the languages typed into Settings (a widget callback).
 
     A code the live model does not take is not stored: the field keeps what
-    was typed and the sidebar says what is wrong with it.
+    was typed and the tab says what is wrong with it.
     """
     codes, unknown = _language_codes(st.session_state[live.PREFERENCE_LANGUAGES])
     if unknown:
@@ -519,19 +610,39 @@ def _save_live_who() -> None:
     db.set_preference(live.PREFERENCE_WHO, value)
 
 
+def _save_live_quiet_stop() -> None:
+    """Store after how many quiet minutes a live transcript ends (a widget callback)."""
+    minutes = st.session_state.live_quiet_box
+    db.set_preference(live.PREFERENCE_QUIET_STOP, f"{minutes:g}")
+
+
+def _save_live_window() -> None:
+    """Store whether the small window is shown while it listens (a widget callback)."""
+    value = live.WINDOW_ON if st.session_state.live_window_box else live.WINDOW_OFF
+    db.set_preference(live.PREFERENCE_WINDOW, value)
+
+
+def _save_live_paragraph_pause() -> None:
+    """Store the pause that ends a live transcript's paragraph (a widget callback)."""
+    seconds = st.session_state.live_pause_box
+    db.set_preference(live.PREFERENCE_PARAGRAPH_PAUSE, f"{seconds:g}")
+
+
 def render_live_settings(disabled: bool) -> None:
     """Offer what every live transcript starts with; kept across sessions.
 
     In Settings, not on the Live tab: they are the same from meeting to
-    meeting (the owner's are in Serbian, English and Macedonian), and somebody
-    else's are changed here once. A session started from the command line
-    takes them too.
+    meeting, so they are set here once (the owner's languages are Serbian,
+    English and Macedonian; the app itself names none). A session started
+    from the command line takes them too. All of them stand in the open:
+    the tab has the room the sidebar did not have.
 
     Args:
         disabled: True while a job runs, so a change cannot stop it.
     """
     languages, _, who = _live_settings()
-    st.subheader(":material/graphic_eq: Live transcript")
+    chosen = live.chosen_settings()
+    st.markdown("**:material/graphic_eq: Live transcript**")
     st.text_input(
         "Languages of the meetings",
         key=live.PREFERENCE_LANGUAGES,
@@ -539,9 +650,10 @@ def render_live_settings(disabled: bool) -> None:
         on_change=_save_live_languages,
         disabled=disabled,
         help=(
-            "Language codes separated by commas, for example `sr, en, mk`. "
-            "Left empty, the model recognises the language itself. Naming the "
-            "languages does not change the price. The model takes: "
+            "Language codes separated by commas, for example `en, de`. Left "
+            "empty, the model recognises the language itself; name them when "
+            "your meetings are always in the same few. Naming the languages "
+            "does not change the price. The model takes: "
             f"{', '.join(LIVE_LANGUAGES)}."
         ),
     )
@@ -551,6 +663,51 @@ def render_live_settings(disabled: bool) -> None:
             f"Not a language the live model takes: {', '.join(unknown)}. "
             "It was not saved."
         )
+    st.session_state.setdefault("live_who_box", who)
+    st.session_state.setdefault(
+        "live_quiet_box", min(chosen.quiet_stop_minutes, LIVE_MAX_MINUTES)
+    )
+    st.session_state.setdefault("live_window_box", chosen.window)
+    st.session_state.setdefault("live_pause_box", chosen.paragraph_pause)
+    first, second = st.columns(2)
+    first.number_input(
+        "A paragraph ends after a pause of (seconds)",
+        min_value=LIVE_PARAGRAPH_PAUSE_MIN,
+        max_value=LIVE_PARAGRAPH_PAUSE_MAX,
+        step=LIVE_PARAGRAPH_PAUSE_STEP,
+        format="%g",
+        key="live_pause_box",
+        on_change=_save_live_paragraph_pause,
+        disabled=disabled,
+        help=(
+            "How long nobody has to speak for a paragraph to end. Raise it "
+            "when sentences are cut into paragraphs of their own (a speaker "
+            "who stops to think); lower it for short, quick exchanges. The "
+            "words still appear as they are said: a longer pause only delays "
+            "the moment a paragraph is final. A paragraph also ends where the "
+            "other side takes over, and once it is 15 to 30 seconds long."
+        ),
+    )
+    second.number_input(
+        "Stop after this many quiet minutes",
+        min_value=0.0,
+        max_value=LIVE_MAX_MINUTES,
+        step=1.0,
+        format="%g",
+        key="live_quiet_box",
+        on_change=_save_live_quiet_stop,
+        disabled=disabled,
+        help=(
+            "A session ends by itself once nothing has been said for this "
+            "long, so one that was forgotten after the meeting does not go "
+            "on listening. **0** means never. Waiting is free (silence is "
+            "not sent), and a stop in the middle of a meeting loses the "
+            "rest of it, so keep it well above the longest silence of a "
+            "real meeting. A pause counts as quiet. A video or music with "
+            "words keeps a session alive; every session ends after four "
+            "hours whatever happens."
+        ),
+    )
     st.selectbox(
         "The model's delay",
         options=list(LIVE_DELAYS),
@@ -560,29 +717,46 @@ def render_live_settings(disabled: bool) -> None:
         disabled=disabled,
         help=(
             "How long the model waits for more of the sentence before it "
-            "writes a word: with a longer delay the words come later and, by "
-            "OpenAI's description, fewer of them are wrong. Where a paragraph "
-            "ends does not depend on it (that is the pause in the speech), "
-            "nor does the price. `low` is the only level the app has been "
-            "tried with so far."
+            "writes a word: with a longer delay the words come later and, "
+            "by OpenAI's description, fewer of them are wrong. Where a "
+            "paragraph ends does not depend on it (that is the pause in "
+            "the speech), nor does the price. `low` is the only level the "
+            "app has been tried with so far."
         ),
     )
-    st.session_state.setdefault("live_who_box", who)
     st.checkbox(
         "Mark who speaks (Me / Them)",
         key="live_who_box",
         on_change=_save_live_who,
         disabled=disabled,
         help=(
-            "Each paragraph begins with **Me:** when the microphone was loud "
-            "and the speakers were not, with **Them:** when the speakers "
-            "were, and with **Both:** when the two could not be told apart. "
-            "A paragraph also ends where the other side takes over. No extra "
-            "model and no extra cost; it needs the microphone, and it has "
-            "not been tried on a real call yet."
+            "Each paragraph begins with **Me:** when the microphone was "
+            "loud and the speakers were not, with **Them:** when the "
+            "speakers were, and with **Both:** when the two could not be "
+            "told apart. A paragraph also ends where the other side takes "
+            "over. No extra model and no extra cost; it needs the "
+            "microphone, and it has not been tried on a real call yet."
         ),
     )
-    st.caption("A session that is running keeps what it started with.")
+    st.checkbox(
+        "Show a small window while it listens",
+        key="live_window_box",
+        on_change=_save_live_window,
+        disabled=disabled,
+        help=(
+            "A small window on top of the others for as long as a session "
+            "runs, whoever started it: how long it has listened, the "
+            "newest words, **Stop**, **Pause**, a **Mark** for this moment "
+            "and **Copy all**. Windows leaves it out of screen sharing. "
+            "Drag it wherever it is not in the way, or close it with ✕ "
+            "(the session goes on). When a session ends by itself or "
+            "fails, the window stays and says why."
+        ),
+    )
+    st.caption(
+        "A session that is running keeps what it started with: a change here "
+        "holds from the next Start."
+    )
 
 
 def make_progress_callback(container: Any) -> ProgressCallback:
@@ -1218,7 +1392,7 @@ def render_visual_options(
         return None
     if not resolve_openai_key():
         st.warning(
-            "On-screen context needs an OpenAI API key — add one in the sidebar."
+            "On-screen context needs an OpenAI API key — add one on the Settings tab."
         )
         return None
     # The video is scanned by the run, not here: ticking the box used to wait
@@ -2734,38 +2908,25 @@ def _request_retitle(record_id: int) -> None:
 def _retitle(record_id: int) -> None:
     """Ask for a new AI title for a saved transcript and store it with its cost.
 
-    What the request cost is added to the row's cost whether or not a title
-    came back — it was paid either way. Rows saved before costs were recorded
-    keep no cost: the title's alone would read as the price of the whole
-    transcript.
+    The request, its cost and the row are :func:`titles.title_saved`'s (a live
+    transcript gets its title the same way when its session ends).
 
     Args:
         record_id: The transcription id.
     """
-    full = db.get_transcription(record_id)
     api_key = resolve_openai_key()
-    if full is None or not api_key:
+    if db.get_transcription(record_id) is None or not api_key:
         return
     _, model = _title_preferences()
-    title = full["title"]
-    try:
-        title, records = titles.make_title(full["transcript"], api_key, model)
-        message = ("success", f"New title: {title}")
-    except AppError as exc:
-        records = list(getattr(exc, "usage_records", None) or [])
-        message = ("warning", f"No new title: {exc}")
-    cost_usd, usage_json = full["cost_usd"], full["usage_json"]
-    if records and usage_json:
-        try:
-            cost = usage.add_to_cost(json.loads(usage_json), "title", records)
-        except (ValueError, AttributeError):
-            cost = None
-        if cost is not None:
-            cost_usd, usage_json = cost["cost_usd"], json.dumps(cost)
-    db.set_title(record_id, title, cost_usd, usage_json)
+    title, problem = titles.title_saved(record_id, api_key, model)
+    message = (
+        ("warning", f"No new title: {problem}")
+        if problem
+        else ("success", f"New title: {title}")
+    )
     st.session_state[f"hist_title_msg_{record_id}"] = message
     st.session_state[f"hist_title_done_{record_id}"] = time.monotonic()
-    if st.session_state.get("run_row_id") == record_id:
+    if not problem and st.session_state.get("run_row_id") == record_id:
         # The result on the Transcribe tab names its downloads after it too.
         st.session_state.run_title = title
 
@@ -2792,9 +2953,9 @@ def _render_retitle(record_id: int, has_title: bool) -> None:
         disabled=not has_key,
         help=(
             f"Sends this transcript to {model} for a title{cost}, added to this "
-            "entry's cost. The model is set in the sidebar."
+            "entry's cost. The model is set on the Settings tab."
             if has_key
-            else "Needs an OpenAI API key (sidebar or `.env`)."
+            else "Needs an OpenAI API key (Settings tab or `.env`)."
         ),
     )
 
@@ -2915,28 +3076,32 @@ def render_history_tab() -> None:
                     )
                 if mode != TITLE_MODE_OFF:
                     _render_retitle(record["id"], has_title=bool(full["title"]))
+                # In the row with the others, last (the owner, 2026-12-06:
+                # side by side, not one under the other). It asks once before
+                # it deletes, so a click that lands on it by mistake costs a
+                # Cancel. A callback, not `if st.button(...)` + a
+                # fragment-scoped rerun: the row is gone before the fragment
+                # redraws, in any kind of run.
+                asked = st.session_state.delete_asked == record["id"]
+                if not asked:
+                    st.button(
+                        "Delete",
+                        key=f"hist_del_{record['id']}",
+                        icon=":material/delete:",
+                        on_click=_set_asked,
+                        args=("delete_asked", record["id"]),
+                    )
             if mode != TITLE_MODE_OFF:
                 _render_retitle_message(record["id"])
-            # Under the row, not in it, so a click meant for a download cannot
-            # land on it. Callbacks, not `if st.button(...)` + a fragment-scoped
-            # rerun: the row is gone before the fragment redraws, in any kind of
-            # run. It asks once before it deletes.
-            if st.session_state.delete_asked == record["id"]:
+            if asked:
                 _render_delete_question(record["id"])
-            else:
-                st.button(
-                    "Delete",
-                    key=f"hist_del_{record['id']}",
-                    icon=":material/delete:",
-                    on_click=_set_asked,
-                    args=("delete_asked", record["id"]),
-                )
 
 
 def _render_delete_question(record_id: int) -> None:
     """Ask once before a History entry is deleted for good.
 
-    Cancel comes first, where Delete was, so a double click lands on it.
+    Under the entry's row of buttons, Cancel first: the second click of a
+    double click on Delete finds nothing where Delete was.
 
     Args:
         record_id: The transcription id.
@@ -3076,25 +3241,127 @@ def _live_text_box(text: str, copy: bool = True) -> None:
         st.code(shown, language=None, wrap_lines=True)
 
 
+def _live_choices(codes: list[str], pause: float | None, delay: str, who: str) -> str:
+    """Say in one line what a live session starts, or started, with.
+
+    Args:
+        codes: The language codes; empty for any language.
+        pause: Seconds of quiet that end a paragraph; ``None`` when not known
+            (a session started by a version before the setting).
+        delay: The model's delay.
+        who: What to say about the labels for who speaks.
+    """
+    parts = [f"Languages: {', '.join(codes) or 'any'}"]
+    if pause:
+        parts.append(f"a paragraph ends after {pause:g} s of quiet")
+    parts += [f"the model's delay: {delay}", who]
+    return " · ".join(parts)
+
+
 @st.fragment(run_every=LIVE_PAGE_REFRESH_SECONDS)
-def _live_running_view() -> None:
-    """Draw the session that is running; redraws itself while it runs."""
+def _live_running_view(disabled: bool = False) -> None:
+    """Draw the session that is running, with its buttons; redraws itself meanwhile.
+
+    The buttons are in here, in one row: Pause can also be pressed in the
+    small window or by a command, and a button drawn outside would go on
+    saying "Pause" over a session that is paused.
+
+    Args:
+        disabled: Lock the buttons (a transcription is running on this page).
+    """
     if not live.is_running():
         # It ended by itself (its longest time, a failure): draw the tab anew.
         st.rerun()
     status = live.read_status() or {}
+    # Seen running by this page: once it has ended, its text is shown open.
+    st.session_state.live_watched = status.get("started_at")
+    paused = live.pause_asked()
+    with st.container(horizontal=True):
+        stop = st.button(
+            "Stop",
+            type="primary",
+            icon=":material/stop_circle:",
+            key="live_stop",
+            disabled=disabled,
+        )
+        if paused:
+            st.button(
+                "Resume",
+                icon=":material/play_arrow:",
+                key="live_resume",
+                on_click=live.request_resume,
+                disabled=disabled,
+                help="Listen again.",
+            )
+        else:
+            st.button(
+                "Pause",
+                icon=":material/pause:",
+                key="live_pause",
+                on_click=live.request_pause,
+                disabled=disabled,
+                help=(
+                    "Hear nothing until Resume: for a break, or for a part of "
+                    "the talk that is not to be written down. The session goes "
+                    "on running and keeping time, and the transcript says "
+                    "where it was paused. A pause counts as quiet: after the "
+                    "quiet minutes set in Settings the session ends by itself."
+                ),
+            )
+        st.button(
+            "Mark",
+            icon=":material/push_pin:",
+            key="live_mark",
+            on_click=live.request_mark,
+            disabled=disabled,
+            help=(
+                "Puts a line into the transcript at this moment "
+                "(`📌 (12:34) Marked.`), so that it is found again afterwards."
+            ),
+        )
+    if stop:
+        with st.spinner("Finishing the last words…"):
+            st.session_state.live_still_finishing = not live.stop_and_wait()
+        st.rerun()
     if status.get("state") == live.STATE_STARTING:
         st.caption(":material/graphic_eq: Connecting to OpenAI…")
     else:
+        doing = (
+            ":material/pause_circle: Paused · started"
+            if paused
+            else ":material/graphic_eq: Listening since"
+        )
+        st.caption(f"{doing} {status.get('started_at', '…')} · {_live_summary(status)}")
+        marked = (
+            "who speaks is marked" if status.get("who") else "who speaks is not marked"
+        )
+        started_with = _live_choices(
+            status.get("languages") or [],
+            status.get("paragraph_pause"),
+            status.get("delay") or "?",
+            marked,
+        )
         st.caption(
-            f":material/graphic_eq: Listening since "
-            f"{status.get('started_at', '…')} · {_live_summary(status)}"
+            f"{started_with}. This session keeps what it started with; a "
+            "change on the Settings tab holds from the next Start."
+        )
+    if paused:
+        st.warning(
+            "Paused: nothing is heard or transcribed until **Resume**.",
+            icon=":material/pause_circle:",
         )
     if status.get("connected") is False and status.get("state") == live.STATE_RUNNING:
         st.warning(
             "The connection to OpenAI is away; it is being opened again. What "
             "is said meanwhile is not transcribed.",
             icon=":material/wifi_off:",
+        )
+    quiet = status.get("quiet_seconds") or 0
+    limit = status.get("quiet_stop_minutes") or 0
+    if limit and quiet >= 60:
+        st.caption(
+            f":material/hourglass_bottom: No speech for {int(quiet // 60)} min; "
+            f"the session stops by itself after {limit:g}."
         )
     text = live.read_text(status.get("transcript"))
     _live_text_box(text or "Nothing has been said yet.", copy=bool(text.strip()))
@@ -3103,42 +3370,91 @@ def _live_running_view() -> None:
         st.text(f"… {status['tail']}")
 
 
-def _render_live_last(status: dict[str, Any]) -> None:
-    """Show the session that ended last: how it ended, and its transcript."""
+def _render_live_last(status: dict[str, Any], disabled: bool) -> None:
+    """Show the session that ended last: how it ended, its transcript, its questions.
+
+    Open when this page saw the session run (it has just ended, and its text
+    is what one wants next). Otherwise one closed line: after the app or the
+    page was opened anew, a meeting of an earlier day is not what the tab is
+    for, and its text is in History anyway (the owner, 2026-12-06: "I start
+    the app again and the previous recording is still there").
+
+    Args:
+        status: The session's last status.
+        disabled: Lock the question box (a transcription is running).
+    """
     state = status.get("state")
     ended = {
         live.STATE_DONE: "finished",
         live.STATE_STOPPED: "stopped",
         live.STATE_FAILED: "failed",
     }.get(state, "ended without saying how")
-    st.markdown(
-        f"**The last session** · started {status.get('started_at', '?')} · {ended} · "
+    started = status.get("started_at")
+    label = (
+        f"**The last session** · started {started or '?'} · {ended} · "
         f"{_live_summary(status)}"
     )
-    if status.get("message"):
-        (st.error if state == live.STATE_FAILED else st.caption)(status["message"])
-    text = live.read_text(status.get("transcript"))
-    if not text:
-        st.caption(
-            f"Its transcript is no longer at `{status['transcript']}`."
-            if status.get("transcript")
-            else "Nothing was said in it."
+    watched = bool(started) and st.session_state.get("live_watched") == started
+    with st.expander(label, expanded=watched):
+        if status.get("message"):
+            (st.error if state == live.STATE_FAILED else st.caption)(status["message"])
+        text = live.read_text(status.get("transcript"))
+        if not text:
+            st.caption(
+                f"Its transcript is no longer at `{status['transcript']}`."
+                if status.get("transcript")
+                else "Nothing was said in it."
+            )
+            return
+        _live_text_box(text)
+        st.download_button(
+            "Download .txt",
+            data=text,
+            file_name=Path(status["transcript"]).name,
+            mime="text/plain",
+            icon=":material/download:",
+            key="live_download",
         )
+        st.caption(f"The file: `{status['transcript']}`")
+        _render_live_questions(status.get("transcript") or None, disabled)
+
+
+def _render_live_check(heard: dict[str, Any], microphone: bool) -> None:
+    """Say what a test of the sound found: each device, and what to do about it.
+
+    Args:
+        heard: The answer of :func:`live.check_process`.
+        microphone: The microphone was to be listened to as well.
+    """
+    if heard.get("status") != "checked":
+        st.error(heard.get("message") or "The sound could not be tested.")
         return
-    _live_text_box(text)
-    st.download_button(
-        "Download .txt",
-        data=text,
-        file_name=Path(status["transcript"]).name,
-        mime="text/plain",
-        icon=":material/download:",
-        key="live_download",
-    )
-    st.caption(f"The file: `{status['transcript']}`")
+    speakers, own = heard.get("speakers") or {}, heard.get("microphone")
+    # A line a device, what was heard first, each in its own colour: one
+    # yellow box that began with the silent speakers read as "the test does
+    # not work" to the owner, who had spoken and been heard (2026-12-06).
+    boxes = {
+        live.CHECK_OK: (st.success, ":material/check_circle:"),
+        live.CHECK_NOTE: (st.info, ":material/info:"),
+        live.CHECK_PROBLEM: (st.warning, ":material/warning:"),
+    }
+    for part in heard.get("parts") or []:
+        box, icon = boxes.get(part.get("level"), boxes[live.CHECK_NOTE])
+        box(part.get("message") or "", icon=icon)
+    levels = []
+    for label, side in (("Speakers", speakers), ("Microphone", own)):
+        if not side:
+            continue
+        peak = side.get("peak_dbfs")
+        loudest = (
+            "no signal at all" if peak is None else f"{peak:g} dBFS at its loudest"
+        )
+        levels.append(f"{label}: {side.get('loud_seconds', 0):g} s of sound, {loudest}")
+    st.caption(" · ".join(levels))
 
 
 def _render_live_start(disabled: bool) -> None:
-    """Draw the options of a new live session and its Start button."""
+    """Draw the options of a new live session, its Start button and the sound test."""
     settings = get_settings()
     key = resolve_openai_key()
     with st.container(border=True):
@@ -3147,9 +3463,10 @@ def _render_live_start(disabled: bool) -> None:
             "speakers play (a call in any app) and what its microphone hears. "
             "Select the text or copy it whole at any moment."
         )
-        # What is the same from meeting to meeting is in Settings, in the
-        # sidebar (the languages, the model's delay, who speaks); here is
-        # what belongs to one meeting. Their first values go through the
+        # What is the same from meeting to meeting is on the Settings tab
+        # (the languages, the pause that ends a paragraph, the model's
+        # delay, who speaks); here is what belongs to one meeting. Their
+        # first values go through the
         # session state, not `value=`: these keys are also kept alive by
         # assignment (render_live_tab), and a widget given both draws a
         # warning about it.
@@ -3176,44 +3493,81 @@ def _render_live_start(disabled: bool) -> None:
             marked = "who speaks is not marked without the microphone"
         else:
             marked = "who speaks is not marked"
-        st.caption(
-            f"Languages: {', '.join(codes) or 'any'} · the model's delay: {delay} · "
-            f"{marked}. To change these, open **Settings** in the sidebar."
+        chosen = live.chosen_settings()
+        choices = _live_choices(codes, chosen.paragraph_pause, delay, marked)
+        st.caption(f"{choices}. To change these, open the **Settings** tab.")
+        ends = (
+            f"It stops by itself after {chosen.quiet_stop_minutes:g} minutes "
+            "without speech"
+            if chosen.quiet_stop_minutes
+            else "It does not stop by itself when the meeting is over"
         )
         hourly = usage.format_usd(LIVE_PRICE_PER_MINUTE * 60, estimated=True)
         st.caption(
             f"{hourly} per hour of speech (OpenAI's live model); silence is not "
-            "sent and costs nothing. Tell the people in the call that it is "
-            "being transcribed."
+            f"sent and costs nothing. {ends}. Tell the people in the call that "
+            "it is being transcribed."
         )
         if not key:
             st.warning(
-                "The live transcript needs an OpenAI API key: add it in the "
-                "sidebar, or set `OPENAI_API_KEY` in a `.env` file."
+                "The live transcript needs an OpenAI API key: add it on the "
+                "Settings tab, or set `OPENAI_API_KEY` in a `.env` file."
             )
-        started = st.button(
-            "Start",
-            type="primary",
-            icon=":material/graphic_eq:",
-            key="live_start",
-            disabled=disabled or not key,
-        )
+        with st.container(horizontal=True):
+            started = st.button(
+                "Start",
+                type="primary",
+                icon=":material/graphic_eq:",
+                key="live_start",
+                disabled=disabled or not key,
+            )
+            tested = st.button(
+                "Test the sound",
+                icon=":material/volume_up:",
+                key="live_check",
+                disabled=disabled,
+                help=(
+                    f"Listens for {LIVE_CHECK_SECONDS:g} seconds and says whether "
+                    "the speakers' sound and the microphone arrive: let the call "
+                    "or a video play and say something meanwhile. Nothing is "
+                    "sent anywhere, and it needs no key."
+                ),
+            )
+        if tested:
+            with st.spinner("Listening: play something, and say something…"):
+                heard = live.check_process(microphone)
+            # Kept, so that the answer is still there after the next click.
+            st.session_state.live_sound = (heard, microphone)
+        if st.session_state.get("live_sound"):
+            _render_live_check(*st.session_state.live_sound)
     if not started:
         return
+    st.session_state.live_sound = None
     if unknown:
         st.error(
             f"The live model does not take {', '.join(unknown)}: correct "
-            "**Languages of the meetings** in Settings, in the sidebar. It "
+            "**Languages of the meetings** on the Settings tab. It "
             f"takes: {', '.join(LIVE_LANGUAGES)}."
         )
         return
     with st.spinner("Starting to listen…"):
         problem = live.start_process(
-            key, tuple(codes), tuple(split_list(keywords)), microphone, delay, who
+            key,
+            tuple(codes),
+            tuple(split_list(keywords)),
+            microphone,
+            delay,
+            who,
+            chosen.quiet_stop_minutes,
+            chosen.window,
+            chosen.paragraph_pause,
         )
     if problem:
         st.error(problem)
         return
+    # Started from this page: its text is shown open once it has ended, also
+    # when it ends before the page has drawn it running.
+    st.session_state.live_watched = (live.read_status() or {}).get("started_at")
     st.rerun()
 
 
@@ -3330,22 +3684,15 @@ def render_live_tab(disabled: bool = False) -> None:
         st.info("The session is still finishing its last words; the page follows it.")
     status = live.read_status()
     if live.is_running():
-        if st.button(
-            "Stop",
-            type="primary",
-            icon=":material/stop_circle:",
-            key="live_stop",
-            disabled=disabled,
-        ):
-            with st.spinner("Finishing the last words…"):
-                st.session_state.live_still_finishing = not live.stop_and_wait()
-            st.rerun()
-        _live_running_view()
+        _live_running_view(disabled)
+        _render_live_questions((status or {}).get("transcript") or None, disabled)
     else:
         _render_live_start(disabled)
         if status:
-            _render_live_last(status)
-    _render_live_questions((status or {}).get("transcript") or None, disabled)
+            _render_live_last(status, disabled)
+        else:
+            # Keeps the questions' state in step when there is no session.
+            _render_live_questions(None, disabled)
 
 
 def init_session_state() -> None:
@@ -3359,7 +3706,9 @@ def main() -> None:
     """Application entry point."""
     st.set_page_config(
         page_title="Video & Audio Transcription",
-        page_icon="📝",
+        # The picture of the desktop shortcut, so the browser's tab and the
+        # shortcut are one sign (a copy without the picture keeps the emoji).
+        page_icon=str(APP_ICON_PATH) if APP_ICON_PATH.is_file() else "📝",
         layout="wide",
     )
 
@@ -3383,7 +3732,6 @@ def main() -> None:
     running = st.session_state.job is not None
     _tinted_buttons_css()
     st.html(_countdown_script(), unsafe_allow_javascript=True)
-    render_sidebar(disabled=running)
 
     st.title("Video & Audio Transcription")
     st.caption(
@@ -3395,22 +3743,34 @@ def main() -> None:
         # reads as a missing file; say what is missing before anything is tried.
         st.error(audio.missing_tools_message(missing))
 
-    labels = [":material/mic: Transcribe", ":material/history: History"]
-    # A live transcript listens to the sound of the computer the app runs on
-    # and spends its key: like the folder source, it is offered only where the
-    # page can be opened from that computer alone.
+    # The two tabs that make a transcript stand together, then History, where
+    # both end up, and Settings last: what is set once and then left alone
+    # (the owner, 2026-12-06; there is no sidebar any more). A live transcript
+    # listens to the sound of the computer the app runs on and spends its key:
+    # like the folder source, it is offered only where the page can be opened
+    # from that computer alone.
     live_offered = _local_files_allowed()
+    labels = [":material/mic: Transcribe"]
     if live_offered:
         labels.append(":material/graphic_eq: Live")
-    tab_transcribe, tab_history, *more_tabs = st.tabs(labels)
+    labels += [":material/history: History", ":material/settings: Settings"]
+    tab_transcribe, *live_tabs, tab_history, tab_settings = st.tabs(labels)
+    # Filled first, though it is shown last, as the sidebar was: its widgets
+    # are then drawn in every run, also in one that starts anew from the
+    # middle of another tab (Start on the Live tab). A widget that is not
+    # drawn in a run loses what was typed into it, and a key typed for this
+    # session is kept nowhere else.
+    with tab_settings:
+        working_files = render_settings_tab(disabled=running)
     with tab_transcribe:
         job_area, params = render_transcribe_tab()
+    for tab_live in live_tabs:
+        with tab_live:
+            render_live_tab(disabled=running)
     with tab_history:
         render_history_tab()
-    if live_offered:
-        with more_tabs[0]:
-            render_live_tab(disabled=running)
-    with st.sidebar:
+    # Last, so the size includes what this run prepared.
+    with working_files:
         render_working_files(disabled=running)
 
     st.divider()

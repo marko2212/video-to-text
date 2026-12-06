@@ -31,6 +31,11 @@ copied whole, or asked about (§3 Live transcript).
 - **[live-assistant-research-2026-12-04.md](live-assistant-research-2026-12-04.md)** — research
   for a live transcript mode (a transcript during the meeting, "a Cluely of our own"): the
   market, the building blocks, measurements on the owner's laptop, a recommendation
+- **[live-features-research-2026-12-05.md](live-features-research-2026-12-05.md)** — the
+  second research, about functions: what Cluely, Claude, the open assistants and the
+  notetakers do beyond the transcript, what their users say, and which of it is worth
+  taking here (its §3 is the list of candidates the owner chooses from; A1 to A5 of it
+  are built since the night of 2026-12-05)
 - **[live-mode-spec.md](live-mode-spec.md)** — the plan, the specification and the **running
   state** of the live transcript mode being built since 2026-12-04 (its "Status" says what
   is done and what is next). Read it before any work on that mode
@@ -48,8 +53,9 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 |---|---|
 | `app.py` | **UI only** — render functions, tabs, sidebar, the two-step run (request → locked page → job), several uploads as a queue of such jobs, one after another. No ffmpeg/IO logic inline; the run itself is `runs.run`. |
 | `runs.py` | **One run, from a prepared recording to a saved history row** — on-screen context, the engine, the AI title, the cost, the row, then the discard of the saved parts — shared by the page and the command line; its results are left in a sink, one at a time (§3 Command line). Also the pre-run cost estimate and where a transcript goes beside its recording. Streamlit-free |
-| `cli.py` | **The command line** (`transcribe`, `estimate`, `latest`, `pending`, `history`, `rename`, `live`): arguments in, one JSON object out, progress on stderr; it checks what was asked and calls `runs.run` (or `live.run`) |
-| `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness, and whose each turn is: the microphone's or the speakers'), what a session starts with (`chosen_settings`: the page's Settings, `.env`, the app's own), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()`, starting a session as its own process for the page, and its History row (§3 Live transcript) |
+| `cli.py` | **The command line** (`transcribe`, `estimate`, `latest`, `pending`, `history`, `rename`, `live`): arguments in, one JSON object out, progress on stderr; it checks what was asked and calls `runs.run` (or `live.run`). For `live` also: a session started apart (`--detach`), waited for (`--wait`), the test of the sound (`--check`), and the small window opened beside the session |
+| `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness, and whose each turn is: the microphone's or the speakers'), what a session starts with (`chosen_settings`: the page's Settings, `.env`, the app's own), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()` (which also ends a session after its quiet minutes), starting a session as its own process (`start_detached`, for the page and for `live --detach`) and reading that process's answer, the test of the sound (`check_sound`, and `check_process` for the page), and its History row (§3 Live transcript) |
+| `live_window.py` | **The small window of a running live session**: a process of its own that reads the session's status once a second and shows a dot, the time, the newest words and Stop; on top of other windows, left out of screen capture, never taking the keyboard. `view()` decides what is shown from a status and is what the tests look at; Tk from the standard library, Streamlit-free (§3 Live transcript) |
 | `ask.py` | One chat request that answers a question from a transcript as it stands (the Live tab's question box); returns the text and a usage record. Streamlit-free |
 | `config.py` | **Pydantic Settings + every constant** (single source of truth): formats, models, paths, limits |
 | `audio.py` | ffmpeg helpers: `save_uploaded_file`, `to_wav` (mono 16 kHz), `to_preview` (small MP3 for the player) — UI-agnostic |
@@ -1209,7 +1215,11 @@ log of that night). What follows is why it is the way it is.
   outlive a closed tab. The page starts `cli.py live` with no console window and in its
   own process group (Ctrl+C in the page's terminal must not end the meeting), so **it outlives the
   app too**: stopping the server does not stop it; Stop, `live --stop` or its longest
-  time do (README says so). A key typed into the sidebar reaches it through the
+  time do (README says so). *Two limits of this, noted 2026-12-05 and lifted the same
+  night (the last four entries of this section):* nothing else ended a session, so one
+  that was forgotten listened for four hours; and a session started from the command
+  line was the caller's own child, not a process of its own (the skill ran it as a
+  background command of Claude's app). A key typed into the sidebar reaches it through the
   environment, never the command line, and as `LIVE_API_KEY`: `OPENAI_API_KEY` would be
   replaced by the session's own `load_dotenv(override=True)` with what `.env` says, an
   empty line included. The page passes `--quiet`, so the meeting's text is not copied
@@ -1279,18 +1289,27 @@ log of that night). What follows is why it is the way it is.
   `preferences` table, as the AI title's choices are, and stored when the field
   changes; the tab shows them in one line and says where they are changed, and keeps
   only what belongs to one meeting (names and terms, the microphone). **The default
-  languages are `sr, en, mk`** (`DEFAULT_LIVE_LANGUAGES`): the first real session ran
+  languages were `sr, en, mk`** (`DEFAULT_LIVE_LANGUAGES`) from that evening until
+  2026-12-06, when the app's own default became "any language" and the three went into
+  the owner's own Settings (the entry "The app itself names no language" below; the
+  reasoning for a list, which follows here, still holds for his). The first real session ran
   with no language named, and five of its paragraphs came out partly in Cyrillic and
   Devanagari, in a call held in English. Whether naming three languages hears Serbian
   worse than naming one is not known (Macedonian is written in Cyrillic; nobody has
-  compared). An emptied field is kept as empty and means any language; a code the model
+  compared). What the list is for is accuracy, not money, and the evidence for it is
+  that one session: OpenAI's documentation (read 2026-12-05; spec §2) promises better
+  accuracy and latency only for one named language, says nothing for a list or for none,
+  and the live model does not report which language it took a stretch for; other
+  vendors call a named language a bias, not a filter. A real call with the list has not
+  been seen yet. So: keep the list, and no longer than the meetings are. An emptied field is kept as empty and means any language; a code the model
   does not take is not stored, and the sidebar says so. **The order is Settings, then
   `.env`, then the app's own** (`live.chosen_settings`), **and the command line follows
   it too**: a session the Claude skill starts must expect the same languages as one
   started from the page. (The earlier point "the command line does not read them" held
   while they were "what the page used last"; a setting is not that.) `.env` says "any
   language" with `LIVE_LANGUAGES=any`, because an empty line there means "not set" and
-  would now give the three. Names and terms are not kept: they belong to one meeting,
+  would then have given the three (since 2026-12-06 a line left out or left empty gives
+  any language too; `any` still says it in so many words). Names and terms are not kept: they belong to one meeting,
   and the other client's names should not be sent along with the next call. **The
   model's delay** has its five levels by OpenAI's names, `low` as before: the owner
   wants to try a higher one on a real call; its help says what it does and does not do,
@@ -1347,8 +1366,327 @@ log of that night). What follows is why it is the way it is.
   `languages` `sr`, `en` in its status), Stop, the fields still as typed. **Still not
   checked: both devices delivering at once** (a call playing while somebody speaks),
   which is what the new mixing is for, and everything in the paragraph above.
+- **A session ends by itself once nothing has been said for ten minutes** *(2026-12-05,
+  the owner: "if nobody says anything for three minutes it should stop by itself, or
+  two, or whatever you think"; candidate A1 of that day's research)*. Ten, not two or
+  three: silence is not sent, so waiting is free, while a stop in the middle of a
+  meeting (somebody shares a screen and everybody reads; a break; waiting for the others
+  to join) loses the rest of it, and nothing documented for a desktop tool is shorter
+  than five minutes (Pluely 5, Jamie 10, Granola 15). The number is his to change:
+  **Stop after this many quiet minutes** in Settings (kept in the preferences, 0 for
+  never), `LIVE_QUIET_STOP_MINUTES`, `--stop-after-quiet`, in that order of precedence,
+  like the other live settings; `live.chosen_settings()` now returns a small dataclass,
+  because a fourth and a fifth value in a tuple would have broken every caller again.
+  *What counts as speech:* a turn that became text, and also one whose text never came
+  (failed, lost with the connection, given up): only a turn OpenAI answered **with no
+  words at all** is not speech. Counted from the last loud frame, as the detector does
+  for a pause, a door or a keyboard would hold a session for ever; counted only from
+  written text, a meeting whose texts stopped coming back would be ended while people
+  talk. The clock is the session's own (the sound that has passed), not the wall's.
+  While a turn is open or waits for its text it is not quiet; the minutes a lost
+  connection was away are not counted, then or afterwards (nobody was listening; an
+  outage has its own end after ten minutes). Only for the capture source: a recording
+  ends by itself. The end is `stopped` with a `message`, and a session that never heard
+  one word says that it may have listened to the wrong device and names `live --check`.
+  The status carries `quiet_seconds` and `quiet_stop_minutes`, so the tab, the window
+  and Claude can say "quiet for seven minutes, stops at ten". **What it cannot catch:**
+  a video, a podcast or a song with words after the call; the four-hour limit and the
+  window are for that (research §3, A6 would be the real answer). *Tried 2026-12-05
+  22:36 on this laptop's devices with a pretend connection (no request):* started with
+  `--stop-after-quiet 0.5`, ended by itself after 31.3 s with the wrong-device message.
+  **Not seen: a real call.**
+- **`live --detach` and `live --wait`: a session that outlives whoever started it, and
+  a command that returns when it is over** *(2026-12-05, A2)*. Until now only the page
+  started a session apart; from the command line it was the caller's own child, so it
+  ended with the terminal, and with Claude's background command. `--detach` uses the
+  page's own start (`live.start_detached`, the `Popen` part lifted out of
+  `start_process`) and answers `started`. **The child's options are built again from
+  what was understood, not passed on as typed:** argparse accepts `--det` for
+  `--detach`, and a filter on the typed word would have let it through to a child that
+  detaches a child, without end; paths are made whole because the child runs in the
+  app's folder; what this terminal can refuse (a wrong language, an existing `--out`,
+  no key) is refused before anything starts. `--wait` returns when no session runs any
+  more, with **the session's own answer**: a session started apart writes it to
+  `process.json`, which is emptied at each such start and is taken only when its
+  `started_at` is the latest status's (a session frees its lock before it has made its
+  History row, so the answer is waited for, up to 20 s; since 2026-12-06 up to three
+  minutes, and only while the session's process is there: the entry on the title at the
+  end of a session, below); for a session run in a
+  terminal the answer is made from its last status, with the History row found by the
+  transcript's name; and a status that still says `running` while nothing runs is
+  reported as `failed`, "ended without saying how", instead of waited on. `live --stop
+  --wait` does both in one command. The skill starts a meeting with `--detach` and
+  leaves `--wait` in the background: its return is what wakes Claude, with why the
+  session ended. *Tried the same night:* the session was still running, and was seen by
+  `live --status`, after the command that started it and its whole tool call had ended;
+  `live --wait` from another process returned its result. **Not tried: Claude's desktop
+  app closed while a session runs** (the owner's check, §5).
+- **A small window says that this computer is listening, and has Stop** *(2026-12-05,
+  the owner: "let it signal to me somehow that it is running, so that I can switch it
+  off at the end of the meeting"; A3)*. `live_window.py`, **a process of its own** that
+  the session's process starts (so it is there whoever started the session: the page,
+  a command, Claude) and that is tied to the session only through the state folder: it
+  reads the status once a second and asks for a stop as any other process does. A
+  fault in a window can therefore not end a meeting's transcript, and `live.py` stays
+  free of windows as it is of Streamlit. Tk, from the standard library: no dependency.
+  It knows **its** session by the process id the status now carries (`pid`), so the
+  status of the session before, read in the instant a new one takes the lock, is not
+  shown as this one's, and a second window leaves when another session starts (a venv's
+  `python.exe` on Windows is a launcher: the id in the status is the interpreter's own,
+  which is the one that matters). What it shows is decided by `view()`, a function of
+  the status alone, and that is what the tests look at (CI has no screen). The newest
+  words are in it on purpose: the commonest failure in every tool looked at is a
+  session that hears nothing, and a window that only said "listening" would hide it.
+  *Measured on this laptop, 22:34 to 22:40:* **left out of screen capture**
+  (`SetWindowDisplayAffinity`, Windows 10 2004 and later): its colour was in 84 to 89 %
+  of the pixels of 19 grabs of its own rectangle, and in 0 % of 19 after the call (a
+  GDI grab; Teams' own sharing not tried). **It took the keyboard when it appeared**
+  (the window in front changed to it), which in a call would swallow what is typed into
+  the chat: it now gives the keyboard back to the window that had it and carries
+  `WS_EX_NOACTIVATE`, and the same check then showed the window in front unchanged.
+  Sharp text on a scaled screen needs the process declared DPI-aware before the first
+  window. Two lines of fixed height while it listens, so it does not change size with
+  every word. **After Stop it goes by itself; after an end nobody asked for (by itself,
+  a failure, a process closed from outside) it stays until it is closed, and says why:**
+  that is the notification. *No Windows toast:* Focus assist hides toasts in a call
+  and while a screen is shared, without a dependency it would arrive under PowerShell's
+  name, and Claude is woken by `--wait` anyway. It turns amber two minutes before the
+  quiet stop and when the connection is away; any word resets the count, so there is no
+  "keep listening" button. ✕ closes the window and leaves the session. Where it was
+  dragged to is kept (the `live_window_at` preference) and used while that place is
+  still on a screen. Off with **Show a small window while it listens**,
+  `LIVE_WINDOW=false`, `--no-window`. **Not tried: a click with a real mouse on Stop
+  (the button was pressed from the program), a second monitor, Teams' sharing.**
+- **`live --check` and "Test the sound": what does each device give** *(2026-12-05,
+  A4)*. Five seconds of the same capture a session uses, each device's loudest frame
+  and how long it was loud, against the level that counts as speech (and at least
+  `LIVE_MIN_SPEECH_MS` of it: a click is not a microphone that works). The answer names
+  the devices, which is what a user can act on. **Silent speakers are not called a
+  fault:** a loopback device delivers nothing at all while nothing plays, so the words
+  are "play something and check again", and only then "it plays through another output
+  device". Nothing is sent and no key is needed. The page runs it as a command of its
+  own (`live.check_process`): the capture library is native code, and a fault in it
+  inside the page's process would take the page down. It can run while a session does
+  (tried: Windows lets several listen at once). *On this laptop, a quiet room at night:*
+  both "not heard", the speakers at no signal and the microphone at −56 dBFS, with the
+  two devices named.
+- **The sidebar's Live section shows the languages; the rest is under "More live
+  settings"** *(2026-12-05, the owner: "Settings is getting crowded; can only the
+  important things stay there")*. Two settings came with this pass (the quiet minutes,
+  the window) and would have made five controls of three. What is set once and left
+  alone (the delay, the labels, the quiet minutes, the window) is in a collapsed
+  expander; the Live tab still says in one line what is set. The rest of the sidebar
+  was not touched that night; it was shortened on 2026-12-06 (the entry after the next
+  two). The
+  page tests that counted every expander on the page now count the main area's.
+- **The app itself names no language; the owner's three are in his own Settings**
+  *(2026-12-06; the owner, 2026-12-05 22:10: "they should stay with me locally, and
+  whoever takes the repo sets what they want", and 2026-12-06: "do all the
+  proposals")*. `DEFAULT_LIVE_LANGUAGES` is empty: three languages as the default of a
+  public repository made anybody else's meeting come out as Serbian, English or
+  Macedonian until they found the field. His `sr, en, mk` are a row of the
+  `preferences` table of his own database, which Settings read first, so nothing
+  changes for him. *What was found when it was written there (08:58):* `live_languages`
+  was stored, **empty**: he had emptied the field that morning to see whether a running
+  session takes the change (it does not; a session keeps what it started with). The
+  three were written over the empty value on his word of the same message, after a
+  copy of the database (`Connection.backup()`, integrity ok, 308 rows before and
+  after; `data/transcriptions.db-backup-2026-12-06-085903-before-live-languages`). A
+  page that was open at that moment keeps the emptied field until it is loaded again.
+  `LIVE_LANGUAGES` not set, set empty or set to `any` all mean any language now.
+- **A live transcript gets its AI title when its session ends, by the setting that
+  names recordings** *(2026-12-06; the owner asked on 2026-12-05 for "a checkbox that
+  names the meeting with a small model when I press Stop")*. No new checkbox: the
+  sidebar's **AI title** says "name each transcript from its content", and a live
+  transcript is one. The session's own command asks for the title right after it made
+  its History row (`cli._live_title`), so it happens the same way whoever started the
+  session and however it ended: the page, the small window, a command, Claude, the
+  quiet stop. `live --title` and `--no-title` decide it for one session, as they do for
+  `transcribe`; `--title` with `--no-history` is refused (there is no row to name).
+  **One function for a saved transcript's title** (`titles.title_saved`): the request,
+  the cost added to the row (also when no title came back, since it was paid), a failed
+  request leaving the title the row had. The button in History uses it too, where the
+  same lines stood in `app._retitle`; a third copy would have drifted. A title that
+  cannot be made leaves the session as it ended (`stopped`, exit 0) with a line in
+  `notices`, the field `transcribe` already has; the answer also carries `title`.
+  **`live --wait` and the title:** the title is asked for after the session's lock is
+  free, so the session's answer comes that much later, and a title request may take a
+  minute and is retried. The wait for the answer is therefore three minutes at most
+  (`LIVE_ANSWER_WAIT_SECONDS`, was 20 s) **and lasts only while the session's process
+  is there** (`live.process_alive` on the `pid` of its status): a session that was
+  killed leaves an empty answer file for ever, and waiting three minutes for that would
+  be worse than the 20 s it used to be. *Tried 2026-12-06 09:09* with a pretend
+  connection and a made-up title that takes 5 s: `--wait` returned 20 s after the
+  start with `done`, the row and the title; after a session whose process was killed
+  it returned in 2 s with "ended without saying how". The page and the small window do
+  not wait for the title: they show the session as ended at once, and History has the
+  title a few seconds later. **With the AI title off, nothing is asked** (the owner's
+  is off, so for him nothing changes until he switches it on or a session is started
+  with `--title`); and while it is off the page shows no titles at all, so a title
+  made with `--title` is in the answer and in the row but not in History's list.
+- **The sidebar says the key in one line and shows the title model only when titles
+  are on** *(2026-12-06, the rest of "Settings is getting crowded"; later that
+  morning the sidebar itself became the Settings tab, where both still hold)*. The green box
+  "OpenAI API key loaded from environment" was the largest thing in the sidebar and
+  said the usual state; it is a caption with a key icon now. **Title model** was drawn
+  disabled while titles are off; it is not drawn then (its key is kept alive in the
+  session meanwhile, because the button in History uses the chosen model also while
+  titles are off, and a widget that is not drawn loses its state).
+- **The tabs are Transcribe, Live, History** *(2026-12-06; the owner asked on
+  2026-12-05 whether History should be last)*. The two tabs that make a transcript
+  stand together, and History, where both end up, is last. Where Live is not offered
+  (the page can be opened from elsewhere) the tabs are Transcribe and History. *Since
+  later that morning a fourth tab, Settings, stands last (the next entry).* The
+  README's three screenshots and `demo.gif` still show the old order and the
+  sidebar; the Settings tab is decided and built now, so they can be retaken once
+  (§5, "Rough edges of what was built later on 2026-12-06").
+- **Settings is a tab of its own, the last one; there is no sidebar** *(2026-12-06,
+  the owner: "a new Settings tab, with all the settings in it"; recommended the same
+  morning, built on his word)*. The sidebar held only what is set once (the key, the
+  AI title, the live settings, the working files), had grown crowded enough that half
+  of the live settings were folded under "More live settings", and took a fifth of
+  the page from every other tab. On the tab everything stands in the open, in two
+  columns of boxes: the key, the AI title and the Serbian script on the left; the
+  live transcript's settings and the working files on the right. Tabs: Transcribe,
+  Live, History, Settings; without Live (a page that can be opened from elsewhere),
+  no live settings either. **Wherever an older entry of this document says "the
+  sidebar" or "More live settings", the Settings tab is meant since this day.**
+  Three things that are not obvious: **(1) the tab is filled first and shown last.**
+  `main()` writes into `tab_settings` before the other tabs, as the sidebar was drawn
+  before them. A widget that is not drawn in a run loses what was typed into it, and
+  Start on the Live tab starts the script anew from its middle: drawn last, the
+  settings' widgets would be skipped by that run, and a key typed for the session,
+  which is kept nowhere else, would be gone. **(2) The working files are still drawn
+  at the end of the run**, so that their size includes what the run prepared:
+  `render_settings_tab` returns an empty box of the tab, and `main()` fills it last.
+  **(3) The messages that pointed at the sidebar point at the tab** ("add it on the
+  Settings tab"), in `app.py`, `runs.py`, `live.py` and `openai_api.py`, since the
+  command line prints some of them too.
+- **The pause that ends a paragraph is a setting, and it is the pause detector's own
+  pause, not a joining of finished paragraphs** *(2026-12-06, the owner after
+  dictating to it: 1:41 of his speech came out as 13 paragraphs, "everything is a
+  new paragraph, and it is not one")*. One second of quiet ended a turn; he stops for
+  longer than that in the middle of a sentence, to think. **Settings, "A paragraph
+  ends after a pause of (seconds)"**, 0.5 to 5 in steps of a half
+  (`LIVE_PARAGRAPH_PAUSE_*` in `config.py`), `LIVE_PARAGRAPH_PAUSE` in `.env`,
+  `live --paragraph-pause`; the default stays one second (which value suits him is
+  his to try: 1.5 and 2 are the candidates). **Why at the detector** (`PauseDetector(
+  pause_ms=…)`) **and not by writing several turns into one paragraph:** a turn is
+  what OpenAI is asked to transcribe as one piece. Joined afterwards, a sentence cut
+  at a one-second pause stays two pieces transcribed apart, each with its own capital
+  letter, full stop and, as his text showed, its own script; with the longer pause
+  the model gets the sentence whole. The words still appear as they are said (the
+  deltas come while the sound is sent, the tail), so a longer pause delays only the
+  moment a paragraph is final. **What it does not change:** once a turn is 15 s long
+  it ends at 0.3 s of quiet, and at 30 s wherever it stands (a monologue must go on
+  giving final text), and a turn ends where the other side takes over; the help says
+  so. The quiet at the end of each turn is sent, so a longer pause sends a little
+  more quiet per paragraph and makes fewer paragraphs. A session's status and answer
+  carry `paragraph_pause`.
+- **A session can be paused, and a moment of it marked; both are asked through a
+  file, as Stop is** *(2026-12-06, recommended and built the same morning)*.
+  **Pause** (`live.request_pause`: a `pause` file in the state folder, removed by
+  `request_resume`): the session goes on running and keeping time, hears nothing and
+  sends nothing; the sound only moves the clock (`PauseDetector.skip`, as while the
+  connection is away), so the paragraphs after the pause carry the right time. **The
+  turn that was open when the pause came ends there** and still gets its text:
+  without that it would have gone on after the pause as one paragraph across it. The
+  transcript says where it was paused and where it went on (`⏸️ (12:10) Paused: …`,
+  `▶️ (15:42) Listening again.`), so a reader knows that what is missing between
+  them is missing on purpose. **A pause counts as quiet:** the quiet minutes go on
+  running, so a session forgotten while paused ends by itself like any other (its
+  message says it was paused); the cost of that choice is a break longer than the
+  quiet minutes, which ends the session. The status says `paused`; the page and the
+  small window read the file itself (`live.pause_asked`), so a press shows at once
+  and not at the status's next second. `live --pause` / `--resume` wait up to three
+  seconds for the status to agree (`live.set_paused`) and answer `paused` /
+  `resumed`. **Mark** (`live.request_mark`: a line added to a `mark` file, which the
+  session takes by renaming it first, so a mark made while it reads starts a new
+  file): a line of its own in the transcript, `📌 (12:34) Marked.`, with a few words
+  beside it from the command line (`live --mark "the price"`, cut to 200 characters);
+  the button on the page and in the window marks without words. **Where a line that
+  is not speech goes:** after every turn that began before it, so a mark made while
+  somebody speaks follows what they said even though that text arrives later, and
+  before a turn that began after it even when that turn's text is there first
+  (`LiveTranscript._write_notes`; the end of a session keeps the same order). Such
+  lines are not counted as paragraphs. Leftovers of a session that was killed (a
+  pause, a mark) are removed when the next one starts. *Tried 2026-12-06 10:11 to
+  10:19 with a pretend connection, a synthetic recording and the real loop:* by
+  commands, by the page's buttons and by the small window's own.
+- **A sound check answers device by device, what was heard first** *(2026-12-06: the
+  owner spoke during the test, nothing was playing, and one yellow box that began
+  with "Nothing was heard from the speakers" read as "this does not work"; the
+  microphone's "hears you" was its last sentence)*. `check_sound` returns `parts`:
+  one entry a device with a `level` — `ok` (it gave sound), `note` (the speakers
+  played nothing, which is no fault: a loopback device gives nothing at all while
+  nothing plays) or `problem` (the microphone gave nothing, or none was found) — and
+  its `message`; `message` is those in one. The page draws a line a device, green,
+  blue or yellow. Speakers that gave a signal too quiet to count are told apart from
+  speakers that gave none.
+- **Serbian in Latin script is a switch in Settings; what is chosen there comes
+  before `SERBIAN_LATIN`** *(2026-12-06: the first real Serbian speech the live
+  transcript heard came out partly in Cyrillic and partly in Latin within one
+  sentence, and the switch was in `.env` only)*. `db.preference_on(
+  PREFERENCE_SERBIAN_LATIN, settings.serbian_latin)`, read by the pipeline of a
+  recording (`transcribe.py`) and by a live session when it starts. Off by default
+  as before, and not switched on for the owner: his meetings are also in Macedonian,
+  which shares the letters Serbian is recognised by and would come out in Serbian
+  Latin; the checkbox's help says so.
+- **A live transcript's History entry can be renamed, and Claude names a session
+  that way when the AI title is off** *(2026-12-06, the owner: "even with the title
+  setting off, when I run it through Claude let it give it a title; write that in the
+  skill")*. With the AI title off the page shows no titles at all, so a title made
+  with `--title` would be stored and not seen; a description at the end of the file's
+  name is seen everywhere, costs nothing, and is what his private skill already does
+  for recordings. `rename` took recordings' names only; a live transcript's entry is
+  named after its own `.txt` file, so `rename` now takes a `.txt` name on both sides
+  (and refuses a mix: a recording's entry never gets a `.txt` name, a live one keeps
+  it). Given the file's new path, the last session's status follows it
+  (`live.transcript_moved`), so the Live tab still finds the text instead of saying
+  that it is no longer there. Both skills say when and how.
+- **The small window has Pause, Mark and Copy all under its text; the copy goes
+  through Windows' clipboard, not Tk's** *(2026-12-06, the owner asked for more
+  controls on it, "as in Cluely")*. The three that are reached for in the middle of a
+  call without going to the page; all three are always drawn, so the window keeps its
+  size, and one that has nothing to do just now cannot be pressed. A button says
+  what it did for two seconds ("Marked", "Copied"). **Copy all through
+  `SetClipboardData`** (`live_window.to_clipboard`): *tried 10:15*, with Tk's own
+  clipboard the button said "Copied" and the clipboard was empty once the window had
+  closed, eight seconds after Stop; what Tk puts there goes with its process. Not
+  built: the unfolded second size of the window with the last lines and preset
+  questions (candidate B1), which is what Cluely's panel is; and no settings in the
+  window, they are set once.
+- **The session that ended last is one closed line on the Live tab unless this page
+  saw it run** *(2026-12-06, the owner: "I close the app and start it again, and the
+  previous recording is still on Live; is that meant?")*. It was meant (the text must
+  survive a closed tab) and too much (a meeting of an earlier day is not what the tab
+  is for). Open, with its text, download and questions, when this browser session saw
+  the session running or started it (`live_watched` in the session state, set by the
+  running view and by Start); otherwise an expander's closed line with when it
+  started, how it ended, its length and cost. Its transcript is in History either
+  way.
+- **A running session says on the tab what it started with** *(2026-12-06: the owner
+  emptied the languages and changed the delay in the middle of a session to see
+  whether it takes the change; it does not)*. The line under its buttons names its
+  languages, pause, delay and labels, and says that a change on the Settings tab
+  holds from the next Start. Changing a running session was not built: it would need
+  a second `session.update`, and whether the live model takes one for the languages
+  or the delay has not been tried.
+- **Stop, Pause and Mark are drawn inside the part of the tab that redraws itself**
+  *(2026-12-06)*. Stop used to be drawn above it. A pause can be made in the small
+  window or by a command, and a button drawn outside would go on saying "Pause" over
+  a paused session until the next full run of the page.
+- **One sign for the app** *(2026-12-06, the owner showed the two)*: the browser's
+  tab carries `assets/icon.png`, the picture of the Desktop shortcut, instead of an
+  emoji (`APP_ICON_PATH`; a copy without the picture keeps the emoji).
 
 ### UI / flow
+- **Delete stands in the row with an entry's downloads, last** *(2026-12-06, the
+  owner: "side by side, not one under the other")*. It used to stand under the row,
+  so that a click meant for a download could not land on it (2026-10). It asks once
+  before it deletes, so such a click costs a Cancel; and once asked, Delete leaves
+  the row and the question stands under it, Cancel first, so the second click of a
+  double click on Delete finds nothing where Delete was.
 - **An OpenAI run says about how much time is left, worked out from its own parts**
   *(2026-11-15, the owner asked for it)*. "Transcribing part 3 of 11… about 1:30 left":
   the time the parts of this run took so far (MP3 and any second attempt included)
@@ -1890,11 +2228,28 @@ log of that night). What follows is why it is the way it is.
   synthetic speech, reviewed by two independent readers on 2026-12-05 and their findings
   fixed; first used on a real call that evening (4:35, "works OK"; what it showed is in
   §5, "The first real use"). "Copy all" over the text since then; a pause of one
-  second, a word or two joined to its neighbouring paragraph; the languages (`sr, en,
-  mk` unless set), the model's delay and the labels for who speaks in Settings in the
+  second, a word or two joined to its neighbouring paragraph; the languages (none
+  named by the app itself since 2026-12-06; the owner's `sr, en, mk` are in his
+  Settings), the model's delay and the labels for who speaks in Settings in the
   sidebar, read by the command line too; each paragraph marked `Me:` or `Them:` from
   which device was loud, and ended where the other side takes over (§3 Live transcript;
-  the labels have not run on a real call yet)
+  the labels have not run on a real call yet). Since the night of 2026-12-05 a session
+  can be left to itself and to Claude: it ends after ten minutes without speech, a
+  small window on top of the others shows that it listens and has Stop, `live
+  --detach` starts it as a process of its own and `live --wait` returns when it is
+  over, and `live --check` / **Test the sound** say what the speakers and the
+  microphone give (tried on this laptop's devices with a pretend connection; no real
+  call yet). Since 2026-12-06 a live transcript gets its AI title when its session
+  ends, where that setting is on or `live --title` is given. Later that day: the
+  pause that ends a paragraph is a setting; a session can be paused and resumed and
+  a moment of it marked (tab, small window, `live --pause` / `--resume` / `--mark`);
+  the small window has Pause, Mark and Copy all; the sound check answers device by
+  device; `rename` takes a live transcript's entry; the last session is one closed
+  line when the page is opened anew
+- **Settings on a tab of their own** *(2026-12-06)*: Transcribe, Live, History,
+  Settings; no sidebar. The key, the AI title, Serbian in Latin script (a switch
+  there now, before `SERBIAN_LATIN`), the live transcript's settings in the open,
+  the working files. The browser's tab carries the shortcut's icon
 - Upload **video** (16 formats) and **audio** (11 formats, incl. AMR); video audio is extracted automatically
 - **Or pick a recording from a folder on this computer** — read in place, no upload, no
   copy; for large files that an upload cannot hold in memory *(2026-09-29)*; found with
@@ -2093,6 +2448,186 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ### Waiting for the owner
 **Next step: the owner tries the live checks below** (the app is in daily use since
 2026-10-05, and the one-day cleanup is verified).
+- [x] **Questions of 2026-12-06 (his message of 08:54 and one sent at 09:01 while
+      the work ran), answered with a recommendation each, and built later that
+      morning on his word** ("kreni ovo da ispravljaš i radiš … uradi i sve ostalo",
+      with the nine recommendations pasted back). Built: 1 the Settings tab, 3 the
+      rename of a live transcript and the skills, 4 Pause and Resume, 5 the folded
+      last session, 6 Pause, Mark and Copy all in the small window, 7 the line that
+      says what a running session started with, 8 the pause that ends a paragraph and
+      the Latin switch, 9 the one icon; 2 needed nothing. **Not built, of 6:** the
+      unfolded second size of the window with preset questions (candidate B1), which
+      was recommended for later. What was done and why: §3 Live transcript, the
+      entries of 2026-12-06 from "Settings is a tab of its own" on; journal
+      2026-12-06 (part 2). What follows is the record of what was recommended.
+      1. *"A Settings tab, with all the settings in it?"* Recommended: yes, as a step of
+         its own. The sidebar holds only what is set once (the key, the AI title, the
+         live settings, the working files), it takes a fifth of the width from the Live
+         transcript's box, and in a tab every setting can stand in the open with its
+         explanation instead of behind a help icon or under "More live settings". The
+         tabs would be Transcribe, Live, History, Settings. *Where it goes:*
+         `render_sidebar`, `render_title_settings`, `render_live_settings` and
+         `render_working_files` move from `st.sidebar` into the fourth tab (the working
+         files are drawn after the page so that their size includes what the run
+         prepared: a tab can be written into a second time at the end of `main()`).
+         *Traps:* without a key the field must still be found (the warnings on
+         Transcribe and Live say "add it in the sidebar": 21 places in `app.py` name
+         the sidebar); 62 lines of the tests name the sidebar; the
+         README's three screenshots and `demo.gif` are retaken then, once.
+      2. *"The minutes of silence after which it switches off: in Settings too?"* They
+         are there since the night before: Settings, *Live transcript*, **More live
+         settings**, **Stop after this many quiet minutes** (10; 0 is never). Nothing to
+         build; in a Settings tab they would stand in the open.
+      3. *"When I run it through Claude, let Claude give it a title even with the AI
+         title off; write that in the skill?"* Recommended: yes, and by Claude itself
+         rather than by the small model: Claude reads the transcript anyway, knows the
+         project, and it costs nothing. The name goes to the end of the file's name, as
+         the private skill already does for recordings, so History shows it whatever the
+         title mode is (while the mode is off the page shows no AI title, so one made
+         with `live --title` would be stored and not seen). *What it needs:* `rename`
+         refuses a `.txt` today ("give the recording, not its transcript"), so it must
+         learn a live transcript's name; and the Live tab's "last session" then looks
+         for the file under its old name (`status.json` keeps the path), which wants a
+         kinder line than "its transcript is no longer at…". *Without any code:* the
+         skill starts sessions with `--title` (built today); the title is then in the
+         answer and in the row.
+      4. *"A pause button, to go on later?"* Recommended: yes. For a break, and for a
+         part of the call that should not be written down. *How:* a `pause` file in the
+         state folder, like `stop`; while it is there the capture goes on (so the clock
+         and the paragraphs' times stay true) but nothing is sent or written, and the
+         transcript gets one line where the pause began and ended; **Pause** / **Resume**
+         on the tab, in the small window (amber while paused) and as `live --pause` /
+         `--resume`; `paused` in the status. A pause counts as quiet, so a forgotten one
+         ends by itself after the quiet minutes. Size: about what the quiet stop was.
+      5. *"After a live session, when I close the app and start it again, the Live tab
+         still shows the previous session. Is that meant?"* It is meant, and too much:
+         the last session's status is a file in `temp/live/`, so its text survives a
+         closed tab or a restart, and nothing ever takes it off the tab until the next
+         session starts or the working files are cleaned. Recommended: keep it open
+         right after Stop (the text and the download are needed then), and from the
+         next visit on fold it into one closed line, "The last session · started … ·
+         saved in History", that opens on a click (`_render_live_last`; "this visit" is
+         a flag in the browser session set by Stop).
+      6. *"How is the small window made, through the browser? Can it be switched off,
+         for when I share my screen? Or more controls on it, as in Cluely?"* It is a
+         small program of its own (Python's built-in Tk), started by the session, not a
+         part of the browser, which is why it stays when the browser is minimised.
+         Both things he asks for exist since the night before: Windows leaves it out of
+         screen sharing (measured with a screen grab; not yet seen in Teams' own
+         sharing), and **Show a small window while it listens** under More live settings
+         switches it off. *More controls, recommended in this order:* Pause / Resume
+         (with 4), **Copy all**, a mark at this moment (candidate B2); then, as a second
+         size of the same window that unfolds on a click, the last lines of the
+         transcript and the preset questions (B1), which is what Cluely's panel is. Not
+         a settings panel in the window: settings are set once.
+      7. *From the session he spoke into that morning and pasted: "can I remove a
+         language during the conversation, and is the model's delay applied when I
+         change it after the start?"* No: a running session keeps what it started with
+         (the line under More live settings says so); the change is stored and holds
+         from the next Start. Recommended: leave it so, and say on the Live tab, while
+         a session runs, what it started with (the status has `languages`, `delay`,
+         `who`) and, when Settings differ, "changes hold from the next session".
+         Changing a running session would need a second `session.update`; whether the
+         live model takes one for the languages or the delay has not been tried.
+      8. *The same session: "can what defines a paragraph be a setting? It still parts
+         sentences too much: everything is a new paragraph and is not one."* Recommended:
+         yes. His 1:41 of speech came out as 13 paragraphs (read from the text he
+         pasted): he pauses to think for more than a second in the middle of a sentence,
+         and one second of quiet ends a paragraph (`LIVE_PAUSE_MS`). A number under More
+         live settings, "A paragraph ends after this long a pause" (seconds), with
+         `--pause` and `LIVE_PAUSE_SECONDS`; the words of the open stretch are shown
+         meanwhile, so a longer pause delays only the moment a paragraph is final. A
+         better default than 1 s is a guess until he has tried 1.5 and 2 on himself.
+         **Also seen in that text:** Serbian came out partly in Cyrillic and partly in
+         Latin, within one sentence; `SERBIAN_LATIN=true` in `.env` rewrites Serbian
+         Cyrillic as Latin in live text too (`live.py` applies it per line), and it is
+         not in Settings on the page.
+      9. *(09:01, with two small pictures) "Is it right that these two signs differ?"*
+         The browser tab's is an emoji (`page_icon="📝"` in `app.py`), the Desktop
+         shortcut's is `assets/icon.png` (the blue square with the sound bars).
+         Recommended: the same one, the blue, in both places; one line.
+- [x] **Five questions of 2026-12-05 22:10: answered with a recommendation each that
+      night, and built on 2026-12-06 on his word** ("da uradi sve predloge", do all the
+      proposals): the languages (1), the title at Stop (3), the rest of the sidebar (4)
+      and the order of the tabs (5); for the noise (2) the recommendation was "not
+      now", so nothing was built. What was done and why: §3 Live transcript, the last
+      four entries; journal 2026-12-06. What follows is the record of what was
+      recommended, and of where each was to go.
+      1. *"My languages stay with me locally, and whoever takes the repo sets their
+         own."* Recommended: yes. The app's own default becomes "any language" (the
+         field empty), because `sr, en, mk` as the default of a public repo makes a
+         German meeting come out as one of those three; his three are then written into
+         his own Settings (the preferences of his database) in the same pass. **They are
+         not stored there today** (read 22:40, names and values only: `live_delay`
+         `medium` and `title_mode` `off` are; no `live_languages`), so the default must
+         not change before that is done. Touches `config.py`, README, `.env.example`,
+         the skill, and the tests that pin the three languages.
+      2. *"The room was not quiet, so noise was sent: should the stretches without
+         speech be filtered out?"* The sentence he read was about a five-minute check of
+         the session's clock, not about a session of his. Recommended: not now. A steady
+         noise is already taken for the room within seconds and not sent, and a sound
+         under 0.3 s is dropped; what passes is an irregular noise of more than that. A
+         voice model in front of the loudness test (Silero VAD) would add a dependency
+         and could cut quiet speech, which loses text, to save cents: a wrongly sent
+         minute costs $0.017. Decide from a real call: the tab shows minutes sent
+         against the session's length (his first: 4.0 of 4.6, people talking), and since
+         this pass such noise no longer holds a session open.
+      3. *"A checkbox that names the meeting with a small model when I press Stop?"*
+         Recommended: yes, and without a new checkbox: the sidebar's **AI title** already
+         says "name each transcript from its content", and a live transcript is one. The
+         session's own command would ask for the title after its History row (so it
+         works from the page, the command line and Claude alike), with the model chosen
+         there (`gpt-5.4-nano`, a fraction of a cent). Today a live row gets a title
+         only from the button in History.
+      4. *"Settings is getting crowded: only the important things there, the rest in
+         more detailed settings?"* Done for the Live section in this pass (§3, last
+         entry). Recommended for the rest: the green "key loaded" box becomes one small
+         line, and **Title model** shows only when the AI title is on. Not done.
+      5. *"Transcribe, Live, History, with History last?"* Recommended: yes. The two
+         tabs that make a transcript stand together, and History, where both end up, is
+         last. A few lines in `app.py` (no test depends on the order); the README's
+         screenshots would then show the old order until they are retaken.
+
+      **Put to him as one question at 22:53** ("shall I also do what is recommended:
+      the languages only with you, the title at Stop, History last, the rest of
+      Settings?"). His next message (23:01) asked for everything to be written down
+      before a compaction, so it stood unanswered until his next message, on 2026-12-06: "do all
+      the proposals". *Where each would go, read from the code that night, so the reading
+      need not be done twice:*
+      - *1, the languages.* `DEFAULT_LIVE_LANGUAGES` in `config.py` becomes empty (the
+        validator already reads `any` as empty). His three go into his own database
+        with `db.set_preference(live.PREFERENCE_LANGUAGES, "sr, en, mk")`: a
+        preference, not a History row, but his real data, so on his word; the sidebar
+        cannot do it for him, because the field saves only when it is changed and it
+        already shows the three. Texts that name the default: README (three lines),
+        `.env.example`, both skills, the help of `--language` in `cli.py`, the
+        comments in `config.py`, the docstring of `render_live_settings`. Tests that pin it:
+        `test_what_a_session_starts_with…` (`test_live.py`),
+        `test_live_expects_the_owners_three_languages…` (`test_cli.py`),
+        `test_start_passes_the_settings…` and `test_the_tab_says_what_is_set…`
+        (`test_app_live.py`).
+      - *3, the title.* In `cli._live`, after `live.save_to_history(result)` gave a
+        row: `_title_setting(None)` (it exists for `transcribe`) for the mode and the
+        model, then what the History button does in `app._retitle`:
+        `titles.make_title(text, key, model)`, `usage.add_to_cost(…, "title", records)`,
+        `db.set_title(row, title, cost, usage_json)`. Lift that into one shared
+        function instead of a third copy (`runs._make_title` is the run's own). A
+        `TitleError` must not turn a finished session into a failed one. The answer
+        gets `title`. It happens after the session's lock is free, so `live --wait`
+        already waits for it, **but only `LIVE_ANSWER_WAIT_SECONDS`, 20 s, while a
+        title request may take `TITLE_TIMEOUT_SECONDS`, 60 s:** raise the wait with
+        it, or `--wait` would fall back to the status and report no row. **His AI title is Off today:** either he switches it
+        on (it then names recordings too), or it needs a setting of its own after all,
+        and a rule for showing a live row's title while the mode is off
+        (`titles.display_name` shows none then).
+      - *4, the rest of the sidebar.* `render_sidebar` (the `st.success` box) and
+        `render_title_settings` (draw **Title model** only when the mode is not off;
+        `tests/test_app_titles.py` reads that selectbox around its lines 176 to 195).
+      - *5, the tabs.* `main()` in `app.py`: the list of labels and the line that
+        unpacks `st.tabs(labels)`. Live is offered only where local files are, so the
+        order is Transcribe, Live if offered, History. The screenshot tool clicks
+        History by its text (`shoot.mjs`), so it keeps working; `docs/screenshots/`
+        and `demo.gif` show the row of tabs.
 - [ ] **The first real use of the live transcript** (built 2026-12-04, §3 Live
       transcript; checked only on synthetic English and Serbian speech from a file). What
       only the
@@ -2105,7 +2640,9 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       in English), which is what point 1 is for; 9 of the 29 are one or
       two words ("Yeah", "Bye.", "Um" each as its own paragraph), which is point 3's
       question about `LIVE_PAUSE_MS`. Nothing was lost to a failure (no `⚠️` line).
-      Still not seen: Serbian, the cost against OpenAI's page, both sides at once.
+      Still not seen: the cost against OpenAI's page, both sides at once (Serbian was
+      first heard on 2026-12-06, the owner speaking alone: "Seen on the morning of
+      2026-12-06" below).
       **Changed the same evening, for the next session to show** (§3 Live transcript):
       the pause is 1 s, a turn of one or two words joins its neighbouring paragraph;
       then, later that evening, the languages (`sr, en, mk`), the model's delay and the
@@ -2120,7 +2657,56 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       `LIVE_WHO_SWITCH_MS`, or switch **Mark who speaks** off); is a sentence cut in
       two where somebody coughed or a notification played; does naming `mk` beside
       `sr` change how Serbian comes out.
-      1. Nothing to set for the languages: `sr, en, mk` unless Settings say otherwise.
+      **Added by the research of 2026-12-05** (`docs/live-features-research-2026-12-05.md`
+      §5), all free: one session with the languages named and one with the field
+      emptied, on the same kind of call (do the paragraphs in other scripts go away; the
+      list has not been seen on a real call yet); after a session of an hour or more,
+      the last paragraph's time against the time of day (five minutes on the real
+      devices showed no drift); when the session is started through Claude, whether it
+      is still running after Claude's desktop app is closed (`live --detach` was seen to
+      outlive the command that started it, 2026-12-05 22:36; the app closed was not
+      tried); and, in a Teams call, whether the microphone's capture sessions show
+      Teams holding it, muted and not (candidate A6).
+      **Added with what was built on the night of 2026-12-05** (§3, the last entries):
+      **Test the sound** with the call playing and the owner speaking (both "heard",
+      the devices named are the ones in use); the small window in a real call: is it
+      in the way, does a click on Stop with the mouse work and leave the keyboard where
+      it was, and **is it missing from what the others see when he shares his screen
+      in Teams** (measured only with a screen grab); the stop after ten quiet minutes
+      on a real meeting: did it ever end a meeting that was still going on (then raise
+      the minutes), and did it end the session after the call (a video or music with
+      words afterwards keeps it alive); through Claude: "start the live transcript" →
+      `live --detach` and a `live --wait` in the background, and whether Claude speaks
+      up when the session ends by itself.
+      **Seen on the morning of 2026-12-06** (the owner spoke Serbian into the microphone
+      by himself and pasted the text; it is the first real Serbian speech the live
+      transcript has heard): 1:41 of speech came out as 13 paragraphs, sentences parted
+      wherever he paused to think (his words: "everything is a new paragraph and is not
+      one"), and Serbian written partly in Cyrillic and partly in Latin, within one
+      sentence. During that session he emptied the languages field and set the delay
+      to `xhigh` to see whether a running session takes the change (it does not). What
+      is recommended for each is in "Waiting for the owner", 7 and 8.
+      **Added with what was built on 2026-12-06:** with **AI title** switched on, does a
+      live session get a sensible title a few seconds after Stop, in the language that
+      was spoken (the title model has only seen recordings' transcripts, without the
+      `Me:` / `Them:` labels and the times of a live one).
+      **Added with what was built later on 2026-12-06** (all of it tried only with a
+      pretend connection and a synthetic recording): **which pause suits his speech**
+      (Settings, "A paragraph ends after a pause of": 1 s is still set; try 1.5 and 2
+      on the kind of dictation that gave 13 paragraphs in 1:41, and see whether
+      sentences stay whole without two speakers running into one paragraph);
+      **Pause and Resume in a real call** (is the text of the sentence that was being
+      said when Pause was pressed complete; does a break longer than the quiet
+      minutes end the session when he did not want that); **Mark** (is the `📌` line
+      where he expects it among the paragraphs); the small window's three buttons
+      with the mouse during a call (do they leave the keyboard where it was, as Stop
+      does), and **Copy all** from the window pasted into another program; **Test the
+      sound** with a call playing and himself speaking (two green lines); the Latin
+      switch on a meeting with Macedonian in it, before he leaves it on.
+      1. Nothing to set for the languages: his Settings hold `sr, en, mk` (since
+         2026-12-06 they are his own stored choice, no longer the app's default; a page
+         left open from before that morning shows the field empty until it is loaded
+         again).
       2. With something playing (a video with speech) press **Start** on the Live tab:
          does the text follow what the speakers play? Then speak: does the microphone's
          side arrive too? **This is the one path that was never run with real sound.**
@@ -2421,6 +3007,81 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       update (2026-09-29 review).
 
 ### P5 — features and later
+- [ ] **Live transcript: candidates from the research of 2026-12-05**
+      (`docs/live-features-research-2026-12-05.md` §3). *A, a session that can be left
+      to Claude:* **A1 to A5 are built** (the owner, 2026-12-05 22:10: "start with A1
+      to A4"; §3 Live transcript, the last entries; the skill's text went with them):
+      the stop after ten quiet minutes, `live --detach` and `--wait`, the small window
+      with Stop (without a Windows toast: §3 says why), `live --check` and Test the
+      sound. Open in A: A6, stop when the call has ended (after a trial: the registry
+      signal for it does not work on this laptop); a `SessionEnd` hook that stops a
+      session Claude started (optional, research §3 A5). *Not built, waiting for his
+      choice. B, during the call:* B1 preset questions, B2 marks in the transcript (`live
+      --mark`), B3 "a question for me" as a flag, never an answer by itself, B4 a
+      notification on a chosen word. *C, after:* C1 keep the session's sound in two
+      channels for the accurate transcript, C2 the outcome in one step from a template,
+      C3 a living file per client (private skill), C4 a profile per client. Recommended
+      next: B1 and B2, then C1 and C2; B3 only after the labels have
+      been seen on real speech. The same document's §6 has the notes for building each
+      (where it goes in the code, and the traps: a mark must go through
+      the session, the file's only writer; a sound file must stay readable when the
+      session is killed), §7 the researchers' advice that was not followed and why, §8
+      smaller ideas, §4 what is recommended against (answers that fire by themselves, a
+      search index over meetings, an MCP server for now).
+- [ ] **Rough edges of what was built on the night of 2026-12-05** (seen while building,
+      none of them met in use yet; each is small):
+      the test of the sound puts its whole answer into one paragraph on the tab (the
+      speakers' part and the microphone's would read better apart); ~~`live --wait`
+      waits the full 20 s when `process.json` is empty (a start apart that failed
+      before it wrote anything, or one that was killed) before it falls back to the
+      status~~ (*gone since 2026-12-06:* the answer is waited for only while the
+      session's process is there; after a killed session the wait returned in 2 s); a
+      window whose session's process dies before it
+      takes the lock shows "Starting…" for 30 s and then leaves without a word; a turn
+      whose `committed` event never comes would keep `unsettled` above zero and with
+      it the quiet stop from ever firing (it fails towards listening on; the four-hour
+      limit still ends it); the window writes its place into the preferences at every
+      release of the mouse button, also after a plain click; no mutation run was made
+      over the new code (the earlier three were: 40, 27 and 54 bugs put back and
+      caught), and the new tests were written by the same hand as the code.
+- [ ] **Rough edges of what was built on 2026-12-06** (the title at the end of a
+      session, the shorter sidebar, the tab order; each is small): the page does not
+      say a live session's title anywhere but in History's list, and History does not
+      redraw by itself when a session ends, so the row and its title appear at the next
+      click; with the AI title off, a title made with `live --title` is stored and in
+      the answer but not shown on the page (the page shows no AI titles then); a
+      session that failed because the key was refused still asks for its title once
+      (refused too, nothing paid, one more line in `notices`); a title request that
+      hangs holds the session's answer back, and `live --wait` gives up on it after
+      three minutes and answers from the status, without the title; `process_alive`
+      takes a process id that Windows has given to another process for the session's
+      (then the wait lasts its three minutes); one test failed once in a full run on
+      2026-12-06 at about 09:23 and in none of the six runs after it, and its name was
+      not kept (journal 2026-12-06): if a run on GitHub fails on a test that passes
+      when run again, that is the one to look at; the README's screenshots and
+      `demo.gif` show the old tab order and the old sidebar until they are retaken
+      (the next item).
+- [ ] **Rough edges of what was built later on 2026-12-06** (the Settings tab, the
+      pause that ends a paragraph, Pause and Mark, the small window's buttons):
+      **the README's three screenshots and `demo.gif` still show the sidebar** and
+      three tabs; the Settings tab is decided and built, so they can be retaken once,
+      and the tool needs a change first (`scripts/dev/readme-screenshots/demo.py`
+      cuts the picture "right of the sidebar" at 310 px; README says under
+      "Screenshots" that the pictures are older than the tab); a mark made on the
+      page or in the window carries no words (only `live --mark "…"` does); a pause
+      counts as quiet, so a break longer than the quiet minutes ends the session:
+      if that bites in real use, the choice is between not counting a pause and a
+      longer limit while paused; `rename` of a live transcript by name alone changes
+      History only, and the Live tab's last session then still names the old file
+      (give the new path); the small window is 20 px lower once a session has ended
+      (its text takes the lines it needs then); the unfolded window with preset
+      questions (B1) is not built; changing a running session's languages or delay
+      is not built (the tab says what the session started with instead); the
+      Settings tab cannot be opened from a message that names it (Streamlit's tabs
+      cannot be switched from code in this version); on the tests' page (AppTest) a
+      run that Start interrupts leaves its start form under the running view's row
+      of buttons, so the tests draw the page once more after Start (`_start` in
+      `tests/test_app_live.py`): a browser does not show that.
 - [ ] **Live transcript, what was left out on purpose** (2026-12-04; research §11 to §13):
       a second engine behind the same capture (Soniox: $0.12 an hour, Serbian and
       Macedonian listed, speaker labels) and the comparison of engines on the owner's own
@@ -2436,7 +3097,9 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       side; README says to stop and start); a History row for a session that was killed
       (its text is in `data/live`, the row is made only when the command ends by
       itself); the answers' cost saved with the History row; a voice model instead of
-      loudness for the pauses.
+      loudness for the pauses. Of these, the small window was built on 2026-12-05 (A3,
+      §3); the summary and email (C2) and the glossary (C4) are candidates in the
+      bullet above.
 - [x] **A Claude skill on top of the command line** — written 2026-11-15, outside this repo
       (`C:\Work\claude\skills\video-to-text\`; §3 Command line, last bullet). Its listing
       and estimate steps were run on the real folders, its pair-moving helper on a made-up
@@ -2490,15 +3153,425 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 
 ## 6. Journal
 
+### 2026-12-06 (part 2) — Settings on a tab, the pause that ends a paragraph, Pause and Mark, a sound check that reads right
+
+Personal laptop, 09:38 to 10:40. The owner's message of 09:38 (after his compact):
+two pictures and "kreni ovo da ispravljaš i radiš … uradi i sve ostalo" (start
+fixing and building this … and do all the rest), with the nine recommendations of
+the morning pasted back as what "the rest" is.
+
+- **What the two pictures said.** (1) **Test the sound**: he spoke while it listened,
+  nothing was playing, and the answer was one yellow box that began "Nothing was
+  heard from the speakers" and ended, after three sentences, "The microphone hears
+  you": "it seems to me this does not work". The test had worked; its answer read
+  wrong. (2) History: Download and Delete one under the other; he wants them side by
+  side.
+- **Built** (§3 Live transcript, the entries from "Settings is a tab of its own" on;
+  §3 UI / flow, the first entry): the sound check answers device by device, what was
+  heard first, each line in its own colour; Delete in the row with the downloads;
+  **the pause that ends a paragraph** as a setting (0.5 to 5 s; Settings,
+  `LIVE_PARAGRAPH_PAUSE`, `live --paragraph-pause`); **Pause / Resume** and **Mark**
+  (the Live tab, the small window, `live --pause` / `--resume` / `--mark [TEXT]`),
+  with their lines in the transcript; the small window's **Copy all**; **Settings as
+  the fourth tab**, no sidebar, everything in the open; **Serbian in Latin script**
+  as a switch there (before `SERBIAN_LATIN`); the same icon on the browser's tab as
+  on the shortcut; the last session folded into one closed line when the page is
+  opened anew; the line that says what a running session started with; `rename` for
+  a live transcript's entry, and in both skills that Claude names a session by its
+  file's name when the AI title is off. Of the nine, 2 (the quiet minutes) needed
+  nothing; of 6, the unfolded window with preset questions was recommended for later
+  and is not built.
+- **Not changed for him:** the pause is still 1 s in his Settings (which value suits
+  his speech is his to try, 1.5 or 2), and the Latin switch is off (his meetings are
+  also in Macedonian, which it would rewrite).
+- **How it was built:** in a copy of the working tree in the scratchpad (his page
+  runs from this checkout), with the tests' own folders; copied into the checkout at
+  10:22:58.
+- **His page was broken for two minutes by that copy, and why.** Opened at 10:23, the
+  page on 8501 showed `ImportError: cannot import name 'APP_ICON_PATH' from 'config'`.
+  The server (his, started 09:34) runs `app.py` from the disk at every run but keeps
+  the modules it has imported; Streamlit drops changed modules through the file
+  watcher **of a browser session that is connected at the moment of the change**. No
+  page was open on 8501 when the files were copied, so nothing dropped the old
+  `config`, and a page opened afterwards ran the new `app.py` against it. With the
+  Browser pane's own page connected, one more change to a watched file (a comment
+  line added to `config.py` at 10:24:58 and taken out again at 10:25:15; the file is
+  byte for byte what was copied) made the watcher drop them all; the page then drew
+  the four tabs with no error, his settings as they were (`sr, en, mk`, pause 1,
+  quiet 10, delay `xhigh`, Latin off), and his last session of 08:47 as a closed
+  line. **The earlier copies of this session met the same thing unseen**, because
+  they changed values and added functions the page did not call at once. From now
+  on: a page on 8501 is open in the Browser pane before code is copied in, and the
+  page is loaded again afterwards to see that it draws (§5 "Rough edges", and the
+  memory note about his running app).
+- **Tried, without a request to OpenAI and without his data** (a pretend connection,
+  a synthetic recording played silently, scratch folders; tools and photographs in
+  the review folder outside this repo, `pause-mark-settings/`): **by commands**
+  (10:11): a session started apart with `--paragraph-pause 2`, `--mark "the price
+  agreed"`, `--pause` (`paused`, and 13.0 s sent before and after six seconds of
+  pause), `--resume`, `--stop --wait`; the transcript had the paragraph, `📌 (0:10)
+  Marked: the price agreed`, `⏸️ (0:13) Paused…`, `▶️ (0:23) Listening again.` and
+  the next paragraph, in that order; `rename` then gave the History entry the moved
+  file's name and the last session's status followed it; a `.txt` entry to a
+  recording's name was refused. **The small window** (10:12 to 10:17, three runs, on
+  his screen for half a minute each, its own buttons pressed from the program):
+  Mark ("Marked" for two seconds), Pause (amber, "Paused · 0:12", "Nothing is heard
+  until Resume."), Resume, Stop; after the end Pause and Mark cannot be pressed and
+  Copy all can. **Copy all:** pressed before the first paragraph it said "Nothing
+  yet"; pressed after it, it said "Copied", and **the clipboard was empty once the
+  window had closed**: Tk's clipboard goes with its process. Rewritten to put the
+  text on Windows' clipboard itself (`to_clipboard`); at 10:36, pressed again after
+  the first paragraph, the clipboard held the transcript's first 128 characters
+  after the window had closed. (A run in between was skipped: the owner's clipboard
+  held something that was not text, and the trial does not replace what it cannot
+  put back.) **The page of the copy**
+  (port 8766, 10:17 to 10:19): four tabs, no sidebar, the Settings tab with all its
+  boxes, the start form's line ("a paragraph ends after 1 s of quiet"), a running
+  pretend session with Stop, Pause and Mark in one row and the line of what it
+  started with; Pause on the page (the session's status said `paused` at once),
+  Mark, Resume, Stop; the last session open after Stop, and one closed line on a
+  page opened anew; Test the sound on this computer's devices in a silent room (a
+  blue line for the speakers, a yellow one for the microphone, the levels under
+  them); no error in the console.
+- **Process slips.** A script with `\n` in it went through a Bash heredoc once more
+  (about 09:55, the three lines of `transcribe.py`), against the rule; what it wrote
+  was compared with the checkout (three hunks, as meant) and everything after it went
+  through Edit and Write. The window trials that pressed Copy all put the owner's
+  clipboard text back as plain text (three times). This entry's end time was first
+  written ahead of the clock (10:50) and then set to what the clock said.
+- **Tests:** 784 (were 744); ruff clean; with ffmpeg on PATH (10:35) and without it
+  (10:36), no failure, the names kept this time. **Forty-seven bugs put back one at a
+  time** in a second copy (`mutate_pause_mark.py` in the review folder): 47 of 47
+  caught at 10:33, after three tests were sharpened before the run for bugs it would
+  have let through (a turn that goes on across a pause instead of ending at it; a
+  mark that slips to the end when the turn before it never gets its text; a session
+  started from the page that ends before the page has drawn it running).
+- **Not done:** the README's three screenshots and `demo.gif` still show the sidebar
+  (README says so; the tool needs a change first, §5 "Rough edges of what was built
+  later on 2026-12-06"); the unfolded window with preset questions; nothing was
+  tried with a real call, a real request or real Serbian speech (§5 "The first real
+  use" has what to look at).
+- **Where it stood at 10:40:** not committed: 24 files changed and 3 new since
+  `f432a57`, which was still `main` and `origin/main`; this morning's two passes and
+  the one of the night before were in the same working tree. His page on 8501 runs
+  it since 10:25. Nothing was left running; the temporary `launch.json` entry is
+  removed.
+- **Committed on the owner's word of 10:55** ("dokumentuj, ako još nešto treba, uradi
+  commit": document what is still needed, commit). **One commit for the three
+  passes** since `f432a57` (the night of 2026-12-05: quiet stop, started apart, the
+  small window, the sound check; 2026-12-06 morning: no languages by default, the
+  title at the end, History last; later that morning: this entry), because they
+  changed the same files and cannot be told apart by file. With it the research note
+  of 2026-12-05 (`docs/live-features-research-2026-12-05.md`), which the earlier
+  entries point at. **Not pushed:** he said commit; the push waits for his word (the
+  run without ffmpeg that a push needs passed at 10:36, and no code changed after
+  it). Still open after the commit: the push; the README's screenshots (§5 "Rough
+  edges of what was built later on 2026-12-06"); the next real call (§5 "The first
+  real use").
+- **Outside this repo:** the private skill (`C:\Work\claude\skills\video-to-text\`)
+  with the same commands and the rule that Claude names a live session's file when
+  the AI title is off; the review folder's tools (`pause-mark-settings/`,
+  `mutate_pause_mark.py`) and its README; this session's memory note on the running
+  app.
+
+*Personal laptop, 08:54 (the owner: "da uradi sve predloge", do all the proposals, with
+six questions and the text of a live session he had just spoken into) to 09:28; at
+09:24 he asked for whatever still needs writing down before a compaction, and this
+entry is that. Nothing is committed in this repo: the working tree holds this and the night before
+(17 files changed, 3 new); the owner says when.*
+
+- **Built, the four of the five recommendations that had something to build** (reasons:
+  §3 Live transcript, the last four entries; the fifth, filtering noise, was "not now"):
+  - **The languages.** `DEFAULT_LIVE_LANGUAGES` is empty: the app itself names no
+    language. His `sr, en, mk` were written into his own Settings (the `preferences`
+    table of the real database) at 08:59, after a verified copy (`Connection.backup()`,
+    integrity ok, 308 rows before and after;
+    `data/transcriptions.db-backup-2026-12-06-085903-before-live-languages`). **Found
+    there:** `live_languages` stored empty and `live_delay` `xhigh`, both changed by
+    him that morning during his test; the empty value was replaced on his word, the
+    delay was left as he set it.
+  - **The title at Stop.** `cli._live_title` after the History row; `live --title` /
+    `--no-title`; `titles.title_saved` shared with the button in History; `title` and
+    `notices` in the answer; `live --wait` waits for the answer up to three minutes,
+    and only while the session's process is there (`live.process_alive`).
+  - **The sidebar.** The key is one caption line; **Title model** is drawn only with
+    titles on.
+  - **The tabs.** Transcribe, Live, History.
+- **How it was built:** in a copy of the tracked and the new files in the session's
+  scratch folder, with the tests there, then the ten changed files copied into the
+  checkout at 09:11 (config, titles, live, cli, app, then five test files), because the
+  owner's page runs from the checkout and reloads on every save.
+- **Tried, without any request to OpenAI:** a session started apart from a synthetic
+  recording with the tests' pretend socket and a made-up title that takes 5 s
+  (09:09:43): `started`, and `live --wait` returned at 09:10:03 with `done`, row 1 and
+  the title, and History's newest row carried it; a second session whose process was
+  killed (09:10:15): the wait returned at 09:10:17 with `failed`, "ended without saying
+  how". The page of the copy on port 8766: the tabs in the new order, the key line, no
+  title model with titles off and the box with its cost line after "Add to the end of
+  the file name", "Languages: any" on the Live tab, no error in the console. The
+  owner's own page on 8501 after the copy, read through the page's structure only (no
+  text of his History): no exception, the three tabs in the new order, the key line,
+  `sr, en, mk` in the languages field of a newly opened page.
+- **Tests:** 744 (were 732); ruff clean; with ffmpeg and without it on PATH (743 each
+  at 09:13, before the last test was added; 744 without ffmpeg at 09:24 and 744 with
+  it at 09:25). **One failure that was not explained:** the run with ffmpeg that
+  started about 09:23, while documents were being edited and other commands ran, ended
+  "1 failed, 743 passed"; the run printed only its last line, so the test's name was
+  not kept. It did not come back: the run without ffmpeg right after it, a full run at
+  09:25, and four more (two suites at once, twice, to load the machine) at 09:28 all
+  passed 744. No test reads a document. Taken for a test that depends on timing; from
+  now on a background run keeps the names (`-rf`). **Fifteen
+  bugs put back one at a time** in the copy (`mutate_stop_title.py` in the review
+  folder): 14 caught at first, and the one that was not (a title that fails in History
+  would have wiped the name of the result still open on Transcribe, a regression of
+  this pass's own refactoring) got its test; 15 of 15 at 09:17.
+- **Six questions, a recommendation each, nothing built** (§5 "Waiting for the owner",
+  the first item, with where each would go): a Settings tab (yes, as its own step);
+  the quiet minutes in Settings (they are there); Claude naming a session it ran, even
+  with the AI title off (yes, by a name at the end of the file's name; `rename` must
+  learn a live transcript first); a pause button (yes); the last session still on the
+  Live tab after a restart (meant, but to be folded away after the first visit); the
+  small window (what it is, that it can be switched off and is left out of screen
+  sharing, which controls would be worth adding). **And three from the text he pasted
+  and a message sent at 09:01:** a running session does not take a change of the
+  languages or the delay (say so on the tab); what ends a paragraph should be a
+  setting (his 1:41 came out as 13 paragraphs); the browser tab's icon and the
+  shortcut's should be the same one.
+- **Not done:** the README's three screenshots and `demo.gif` still show the old tab
+  order and sidebar; they are retaken after the Settings tab is decided, so that the
+  images change once. No real call and no real title request was made.
+- **A slip of the process, for the fourth time:** the script that changed the tests'
+  expectations was written through a Bash heredoc although it carried `\n` escapes,
+  against the standing rule (scripts with the Write tool, edits with Edit). Its own
+  counts of replacements held, the changed lines were read back and the three files
+  compared with the checkout's (8, 23 and 2 lines changed, nothing else); every later
+  change went through Edit or Write.
+- **Outside this repo:** the private skill (the app's own default is any language and
+  his three are in his Settings; `--title`; the answer's `title`), a note in the
+  Windows scripts playbook on asking whether a process still runs, and the workspace's
+  journal: committed and pushed there at 09:23 (`bdfc3ee`). The review folder
+  (`title_trial.sh`, the shim's made-up title, `mutate_stop_title.py`, rows in its
+  README) and the prompts file (prompts 1 to 3 of the day).
+- **Where it stands at 09:28.** The code of this morning and of the night before is in
+  the working tree, not committed (17 files changed, 3 new; `main` equals
+  `origin/main`, `f432a57`); the owner's page on 8501 already runs it. No session, no
+  window and no trial process is running; the temporary entry in the workspace's
+  `launch.json` is removed. **Open, all his:** the word to commit and push; his
+  answers to the nine recommendations (§5 "Waiting for the owner", the first item:
+  they are put to him in the answer to this message as one question, about the pause
+  that ends a paragraph, the pause button and the Settings tab); the next real call
+  (§5 "The first real use"). **For him to know:** his Settings now hold `sr, en, mk`
+  (a page left open from before 08:59 shows the field empty until it is loaded
+  again) and the delay `xhigh`, which he set during his test; his AI title is off, so
+  a live session gets no title until he switches it on.
+
+### 2026-12-05 (part 6) — A session that can be left alone: quiet stop, started apart, a window with Stop, a test of the sound
+
+*Personal laptop, 22:10 (the owner: "start with A1 to A4") to 22:53 and, on his word to write down what is needed before a compaction, 23:01 to 23:03. Nothing here is committed.*
+
+- **Built, the four candidates the owner chose** (reasons and what was measured: §3 Live
+  transcript, the last five entries):
+  - **A1:** a session ends by itself after ten minutes without speech (Settings,
+    `LIVE_QUIET_STOP_MINUTES`, `--stop-after-quiet`; 0 for never). Counted from the
+    last speech that became text or never got one; a noise answered with no words does
+    not count; an outage's minutes are not quiet.
+  - **A2:** `live --detach` (the session as a process of its own, as from the page),
+    `live --wait` (returns when it is over, with its result) and `live --stop --wait`.
+  - **A3:** `live_window.py`, the small window on top: dot, time, newest words, Stop;
+    left out of screen capture, never taking the keyboard, staying after an end nobody
+    asked for. No Windows toast (§3 says why).
+  - **A4:** `live --check` and **Test the sound** on the Live tab.
+  - With them: the status's `pid`, `quiet_seconds`, `quiet_stop_minutes`;
+    `live.chosen_settings()` returns a dataclass; the sidebar's Live section keeps the
+    languages in the open and the rest under **More live settings**; README, the
+    public skill, `.env.example`.
+- **How it was built:** in a copy of the tracked files in the session's scratch folder
+  (no `.env`, scratch `DATA_DIR` / `TEMP_DIR` / `UPLOAD_DIR`), because the owner's page
+  runs from this checkout; the code was copied here at 22:45:29, `config.py` first and
+  `app.py` last, after both full runs of the tests had passed in the copy. The copy:
+  `git ls-files -z | xargs -0 cp --parents -t <scratch>/video-to-text` from this folder;
+  the tests there with this checkout's own interpreter (`<this folder>/.venv/Scripts/
+  python.exe -m pytest -p no:cacheprovider`); documents were edited here directly.
+- **Tried on this laptop, without a request to OpenAI and without cost** (the capture is
+  the real one; the socket is the tests' pretend one, put in by a scratch `cli.py`):
+  - 22:33 `live --check`: both devices named, both "not heard" in a quiet room;
+  - 22:34 the window with a pretend session that walks through its states: listening,
+    words, the connection away, the warning before the quiet stop, "ended by itself"
+    (it stayed); photographed, and looked at;
+  - 22:36 `live --detach --stop-after-quiet 0.5`: `started` in six seconds; `live
+    --status` from another command saw it running after the first command and its
+    tool call had ended; `live --wait` returned at 22:36:46 with `stopped`, 31.3 s,
+    "nothing was heard in 0.5 minutes" and the wrong-device hint;
+  - 22:37 the window hidden from capture: 0 % of its colour in 19 grabs, against 84 to
+    89 % when it is left in;
+  - 22:38 Stop pressed from the program: "Stopping…", the session ended, the window
+    summed up and left after eight seconds; `live --check` while a session ran;
+    `live --stop --wait` in one command;
+  - 22:39 the page in the copy (port 8766, scratch folders): the sidebar with the
+    expander, the Live tab, **Test the sound** with its answer on the tab;
+  - 22:40 **found by trying:** the window took the keyboard when it appeared; fixed
+    (given back, `WS_EX_NOACTIVATE`) and tried again: the window in front unchanged.
+- **Found by the tests:** eleven page tests (History's entries, the queue) counted every
+  expander on the page, and the sidebar now has one; they count the main area's.
+- **Tests:** 732 pass (677 at the last commit), with ffmpeg on PATH and without, in the
+  copy and here; `ruff check` and `ruff format --check` clean. New:
+  `tests/test_live_window.py` (15), and 40 in the live, command-line and Live-tab files. A fixture in `conftest.py` keeps
+  the window's process from being started by any test but the window's own.
+- **Not tried, and said so in §3 and §5:** a real call; Claude's desktop app closed
+  while a session runs; a click with a real mouse on the window's Stop; a second
+  monitor; Teams' own screen sharing; no mutation run was made over the new code.
+- **The owner's five other questions of the same message** (his languages only locally,
+  filtering noise, a title for the meeting at Stop, a less crowded Settings, the order
+  of the tabs) were questions: answered with a recommendation each, written down in §5
+  "Waiting for the owner", nothing built beyond the Live section's expander.
+- **Read from the real History, read-only, as counts** (22:40): two live rows, the
+  first real session (4.6 minutes, 4.0 sent, 29 paragraphs, $0.068) and one of 21:18
+  (0.8 minutes, 0.3 sent, 2 paragraphs); stored live settings: `live_delay` `medium`
+  only. **So his three languages come from the app's default, not from his own
+  Settings** (it decides how question 1 has to be done).
+- **Process, said plainly:** one edit script of this pass was written through a shell
+  heredoc, against the workspace's rule (text with a backslash); it held `\n` only, its
+  own counts of what it replaced passed and the result was read back. Every later edit
+  went through the editor.
+- **Where it stands at 22:52, for whoever picks this up:** the code is in this working
+  tree, uncommitted, on `main` = `origin/main` = `f432a57`: fifteen files changed and
+  three new (`live_window.py`, `tests/test_live_window.py`, the research document of
+  part 5). The owner's page on port 8501 has taken it (the new button and the expander
+  are on it, no error). No session, no window and no trial page is left running. The
+  trial's tools and four photographs of the window are in the workspace folder,
+  `research_notes/Live review 2026-12-05/window-and-detach/` (its README says how each
+  is run). The private skill and the playbook note about a small window were committed
+  and pushed in the workspace repo at 22:51. **Open: (1) the owner's word to commit and
+  push; (2) his answers to the five questions in §5 "Waiting for the owner"; (3) the
+  next real call, with the list in §5 "The first real use".**
+- **The answer given at 22:53**, so that it need not be rebuilt from memory: what each
+  of A1 to A4 does and where it is set; that no Windows toast was made and why; what
+  was tried (the tests, the session started apart on the real devices with a pretend
+  connection, the window missing from a screen grab, the keyboard) and what was not (a
+  real call, Teams' sharing, a real mouse click on Stop, Claude's app closed); the five
+  recommendations as they stand in §5; and one closing question, whether to do what is
+  recommended there. Sent with a photograph of the window. **He did not answer it:**
+  his next message, at 23:01, was "document everything that is needed, then we
+  compact".
+- **Written down on that word, 23:01 to 23:03:** §5 "Waiting for the owner" got where
+  each of the recommended changes would go in the code (one trap found on the way: a
+  title asked for at Stop may take 60 s, and `live --wait` waits 20 s for the session's
+  answer); §5 P5 got the rough edges of this build; the prompts file has his prompts
+  (13) and (14). Nothing else changed after 22:52: the code is as the last full run of
+  the tests left it (22:48, 732 passed, with ffmpeg and without).
+
+### 2026-12-05 (part 5) — Research: which functions are worth taking; three questions answered
+
+*Personal laptop, 20:43 to 21:07 and, on the owner's word to write everything down, 21:16 to 21:21. No code was changed; nothing here is committed.*
+
+- **The history of this repository was rewritten at 20:42, three minutes after part 4's
+  push, by another session of the owner's** (his tool `C:\Work\tools\ai-potpis-git.py`,
+  run over all his repositories that evening: it takes AI signature lines out of commit
+  messages; here two `Co-Authored-By` lines of 2026-11-04). The 27 newest commits have
+  new hashes; trees, authors, dates and messages are the same, `main` and `origin/main`
+  are both `f432a57`, and the working tree was not touched. Found from the reflog and
+  from that session's record, not from memory. **The hashes this file names were
+  replaced with the new ones** (13 mentions of 10 hashes, paired by position in the old
+  and the new log, each new one checked to be an ancestor of `HEAD`); so part 4 now
+  reads `18ff927`, `649b191`, `427e1c8` where it was written with `0d15f3e`, `3950b3c`,
+  `4b3e44b`, and the commit it calls the fourth is `f432a57` (was `1372dc6`).
+- **The owner's message (20:43), in his words:** if naming the languages saves no money,
+  what is it for, "then let it always find out by itself"; what happens with the part
+  where there is no sound, and is the time right when sound comes back after ten
+  minutes; can all of this be driven through Claude without opening the app, with some
+  sign that it runs and a stop at the end, by his word, by Claude, or by itself after
+  two or three minutes in which nobody speaks; and research: which other functions of
+  Cluely (dictated as "Claude"; both were looked at) and of well-known open tools would
+  be worth implementing, and anything the session would propose itself.
+- **Answered, with what each answer rests on**
+  (`docs/live-features-research-2026-12-05.md` §1). *Languages:* not money, accuracy;
+  his own first session, with no language named, gave 5 of 29 paragraphs outside Latin
+  in a call held in English; a real call with the languages named has not been seen
+  yet; OpenAI's documentation promises an improvement only for one named language and
+  is silent about the list. *Silence:* not sent, not paid for, and the clock goes on;
+  tried at 20:50 through a whole session with a fake connection, ten minutes of nothing
+  between two stretches: `(0:00)` and `(10:06)`, 6.4 of 610 seconds sent; and at 20:58
+  on this laptop's own devices for five minutes, nothing sent or kept: the session's
+  clock 0.00 s behind the wall clock at every half minute (`clock_stats.py` and
+  `test_gap.py`, in the workspace's `research_notes/Live review 2026-12-05/`).
+  *Through Claude:* start, questions, stop and the same settings work today through the
+  skill; what does not exist is a stop by itself (only four hours), a sign that it
+  runs, and Claude following along unasked.
+- **Research** (the same document, §2 to §4). Four researchers on Cluely's functions,
+  the open assistants, the notetakers, and stopping, detection, indicators and
+  languages; one on Claude Code's documentation; Reddit through ChatGPT (22 threads);
+  Claude Meetings read on Anthropic's pages; a sixth reader checked fifteen claims
+  against their pages (twelve stood, three corrected, the corrections are what the
+  document says). Their notes are in the workspace's `research_notes/Funkcije live
+  asistenata za preuzimanje/`. **Tried here at 20:59 and against a researcher's
+  advice:** the registry key that would say "Teams let go of the microphone" is not
+  kept up to date on this Windows build (no entry in use while the app's own capture
+  ran; the newest entry of any app was of 23 September), so stopping at the end of the
+  call needs another signal and a trial.
+- **Recommended, not started** (§5 P5 has the list): first a session that can be left
+  to Claude (stop after ten quiet minutes, the session as its own process with a
+  command that waits for its end, a sign that it runs, a sound check before the call),
+  then preset questions and marks, then keeping the session's sound and the outcome in
+  one step. Recommended against: answers that fire by themselves, a search index, an
+  MCP server for now.
+- **Changed outside this repository:** the owner's private skill (the live section said
+  to pass `--language sr --language en`, which since part 4 would override his Settings,
+  and that speakers are not marked); the workspace's review folder (two check scripts
+  and their rows); one note in the playbook about several sessions on one repository
+  (hashes in documents after a rewrite).
+- **The answer given at 21:07** was the four answers above, the table of candidates,
+  and one question: start with A1 to A4 (stop after quiet minutes, the session as its
+  own process with a command that waits for its end, a sign that it runs, a sound
+  check)? **Not answered.** At 21:15 the owner asked instead for everything to be
+  written down before the conversation is compacted: "all findings, all proposals, the
+  next to-do, all your conclusions, everything you researched".
+- **Written down on that word, 21:16 to 21:21.** In the research document: §6, notes
+  for building each candidate (what the code already has, where the change goes, the
+  traps found while reading it); §7, the researchers' advice that was not followed,
+  with the reason for each; §8, smaller ideas (an order by voice, the time of day in
+  the file, a hook that stops a session Claude started, a notification on the phone).
+  In this file: the two limits of "it outlives the app" and what naming the languages
+  rests on (§3 Live transcript), the free checks the research adds to the first real
+  use and the order of the candidates (§5). In the spec: what OpenAI's documentation
+  says about `languages` (§2). In the workspace: an index of the researchers' notes
+  (`research_notes/Funkcije live asistenata za preuzimanje/README.md`: who made which
+  file, which claims were corrected, what was not reached, what it took: seven agents,
+  about a million of their tokens). Two things were looked up for §6 at 21:17: `tkinter`
+  imports in the app's Python (Tk 8.6), and git ignores `data/live/`.
+- **The conclusions, in one place.** (1) The transcript itself is as good as what the
+  products sell; what they add beyond it falls into help during the call, which their
+  own users find late and wrong when it fires by itself, and work after the call, which
+  is what users keep. (2) This app's own advantage is that the assistant answering is
+  Claude Code with the client's project open; the candidates build on that instead of
+  copying an overlay. (3) What the owner asked for (leave it to Claude) needs four
+  small things first, A1 to A4, because today a session neither ends by itself nor
+  shows that it runs. (4) Ten quiet minutes, not two or three: silence costs nothing
+  here and an early stop costs the meeting. (5) Naming the languages is for accuracy,
+  and the only evidence is his own first session; it wants a real call with the list.
+  (6) The time after a silence is right: tested, and measured on the real devices.
+  (7) The better stop signal, the end of the call, cannot be read the cheap way on this
+  laptop; it needs a trial in a real Teams call.
+- **Where it stands at 21:21, for whoever picks this up.** No code was changed in this
+  part, so no tests were run; ruff and the tests stood at part 4's 677. Changed in the
+  working tree and **not committed** (the owner says when): this file,
+  `docs/live-mode-spec.md`, and the new `docs/live-features-research-2026-12-05.md`.
+  `main` and `origin/main` are both `f432a57`. Nothing is running: no live session, no
+  agent, no check. Read first: the research document's §0 and §3, then §6 for the
+  candidate that is chosen. **Open, in this order:** (1) the owner's answer on A1 to
+  A4; when he says go, A1 first, built and tried in a copy of the tree, with the
+  command line, README and both skills in the same pass; (2) the next real call, with
+  the list in §5 "The first real use" and the four free checks the research added;
+  (3) his word to commit these three documents.
+
 ### 2026-12-05 (part 4) — Committed; the live settings in the sidebar; who speaks
 
 *Personal laptop, 20:07 to 20:34.*
 
 - **Committed on the owner's word** ("commit what is there now", 20:07), not pushed, in
-  three commits over `d9a2202`: the 2026-11-25 notes of this file on their own (they had
-  waited in the working tree since that day; `0d15f3e`), the live transcript as one
-  `feat(live)` (code, tests, README, the skill, this file, the spec; `3950b3c`), and the
-  research document (`4b3e44b`). Before them: ruff clean and 656 tests without ffmpeg
+  three commits over `7a78800`: the 2026-11-25 notes of this file on their own (they had
+  waited in the working tree since that day; `18ff927`), the live transcript as one
+  `feat(live)` (code, tests, README, the skill, this file, the spec; `649b191`), and the
+  research document (`427e1c8`). Before them: ruff clean and 656 tests without ffmpeg
   (20:08). What follows in this entry was committed as a fourth one and all four were
   pushed, on the owner's "yes, commit and push" (20:38; last bullet).
 - **The owner's order, the same message:** a default for the languages in the app's
@@ -2602,7 +3675,7 @@ the page).
 - **Where it stands at 20:04, for whoever picks this up** (the owner asked for
   everything to be written down before the conversation is compacted). The whole live
   mode is in the working tree and nothing of it is committed: 25 entries in
-  `git status --short` over `d9a2202`, seven of them new files (`live.py`, `ask.py`,
+  `git status --short` over `7a78800`, seven of them new files (`live.py`, `ask.py`,
   their three test files, the research and the spec in `docs/`). This file also still
   carries the uncommitted edits of 2026-11-25 from an earlier session: ask the owner
   whether they go into the same commit. Nothing is running: no live session (the last
@@ -2933,7 +4006,7 @@ the `⚠️` marker says "a minute of speech". `scripts/dev/fake_openai.py` can 
 form fields of each request, and a test sends through the real SDK to it to see
 `chunking_strategy` on the wire. Tests 479 → 491, all on synthetic audio; ruff clean.
 Docs: README (features, usage, log, configuration, command line), the skill's step 4.
-Committed as `79b4bee` and pushed (only this work's hunks of this file; another
+Committed as `63ef3fb` and pushed (only this work's hunks of this file; another
 session's edits to it were left in the working tree).
 
 *Checked live the same day against the real OpenAI API* (scratch `DATA_DIR`, `TEMP_DIR`,
@@ -3002,7 +4075,7 @@ also without ffmpeg. Live on the stand-up's first ten minutes: both halves came 
 full. The owner asked why OpenAI had not returned that stretch: no error and no cap —
 the model ended its answer after the first sentence of the 4:50 chunk, and transcribed
 the same audio in full when it came as two halves. Open: the earlier transcripts that
-lost their start (§5 P1). Committed as `04d8768` and pushed the same day; CI green.
+lost their start (§5 P1). Committed as `6185931` and pushed the same day; CI green.
 
 ### 2026-11-15 (part 5) — The Claude skill; no nightly run
 
@@ -3026,7 +4099,7 @@ the best model always — the default already is. Committed with part 6.
 ### 2026-11-15 (part 4) — The time left counts down on the page
 
 *Personal laptop.* The owner: "dodaj odbrojavanje uživo na stranici… komituj ovo do
-sada". Parts 1–3 went in as one commit first (`68ee95d`). Then the
+sada". Parts 1–3 went in as one commit first (`1a60437`). Then the
 countdown (§3 UI / flow, second bullet): a script on the page, the pattern in
 `config.py`. The first version wrote the counted figure into the message and did
 nothing — Streamlit's markdown had split "about 0:25 left" into three text nodes; the
@@ -3142,7 +4215,7 @@ into this `.env`.
 
 ### 2026-11-04 (part 5) — The accent becomes blue
 
-*Personal laptop.* The three commits from the work laptop (907a96f, 688c749, f24c1a8) were
+*Personal laptop.* The three commits from the work laptop (8e9729c, 7e52346, 86361f5) were
 pulled here as a fast-forward (428 tests, ruff). The owner then found the accent
 "tirkizna", not the blue they remembered, and asked for that blue back. The theme had
 never changed: the repo's history holds only the indigo of 2026-10-30, and the owner's
@@ -3156,7 +4229,7 @@ theme (port 8599, scratch folders) computed the active tab as rgb(47, 111, 237).
 
 The README screenshots (from 2026-10-30, before the queue and the new download labels)
 were retaken, and the run first failed at the Local run: `shoot.mjs` waited for
-"Transcript (.txt)", which 688c749 renamed to **Download transcript (.txt)** (the search
+"Transcript (.txt)", which 7e52346 renamed to **Download transcript (.txt)** (the search
 is case-sensitive), until puppeteer's 180-second protocol timeout. Both waits were
 updated. `%TEMP%\video-to-text-screenshots` holds an older run (28–29 October) without
 the script's marker, so the script refused it; it was left alone and the run used
@@ -3182,7 +4255,7 @@ ask once before deleting, and to commit and push everything so far.
   ffmpeg check, Python 3.13 pin and notes). The day's work went in as one commit, rebased
   onto them; the only conflict was this file (the test count, and both sides' new
   journal entries, kept newest first). 425 tests passed with and without ffmpeg after
-  the rebase; pushed as `907a96f`. The `.venv` was already on 3.13, so the pin changes
+  the rebase; pushed as `8e9729c`. The `.venv` was already on 3.13, so the pin changes
   nothing here.
 - **Downloads:** **Download transcript (.txt)** / **Download subtitles (.srt)**, in the
   result and in History.
