@@ -95,7 +95,6 @@ from config import (
     TRANSCRIPTION_MODELS,
     VISION_MODELS,
     get_settings,
-    split_list,
 )
 from exceptions import AppError, CommandError
 from logger import enable_file_log, get_logger
@@ -331,6 +330,14 @@ def _parser() -> argparse.ArgumentParser:
         "(`📌 (12:34) Marked.`), with these words beside it if any are given",
     )
     live_command.add_argument(
+        "--change-paragraph-pause",
+        type=float,
+        metavar="SECONDS",
+        help="make the running session end its paragraphs after this long a "
+        f"pause from now on, {LIVE_PARAGRAPH_PAUSE_MIN:g} to "
+        f"{LIVE_PARAGRAPH_PAUSE_MAX:g} (to start one with it: --paragraph-pause)",
+    )
+    live_command.add_argument(
         "--from-file",
         type=Path,
         metavar="RECORDING",
@@ -360,7 +367,7 @@ def _parser() -> argparse.ArgumentParser:
     live_command.add_argument(
         "--no-keywords",
         action="store_true",
-        help="give the model no names or terms, whatever LIVE_KEYWORDS says",
+        help="give the model no names or terms, whatever the settings say",
     )
     live_command.add_argument(
         "--prompt",
@@ -999,7 +1006,7 @@ def _live_request(args: argparse.Namespace) -> live.LiveRequest:
         languages = list(chosen.languages)
     keywords = args.keywords or []
     if not keywords and not args.no_keywords:
-        keywords = split_list(settings.live_keywords)
+        keywords = list(chosen.keywords)
     unknown = [code for code in languages if code not in LIVE_LANGUAGES]
     if unknown:
         raise CommandError(
@@ -1188,11 +1195,37 @@ def _live(args: argparse.Namespace) -> int:
     alone = [name for name in single if getattr(args, name)]
     if args.mark is not None:
         alone.append("mark")
+    change = args.change_paragraph_pause
+    if change is not None:
+        alone.append("change-paragraph-pause")
     if len(alone) > 1 or (alone and (args.stop or args.wait)):
         raise CommandError(
-            "Give one of --status, --check, --detach, --pause, --resume and "
-            "--mark, or --stop, --wait or both of those."
+            "Give one of --status, --check, --detach, --pause, --resume, --mark "
+            "and --change-paragraph-pause, or --stop, --wait or both of those."
         )
+    if change is not None:
+        if live.paragraph_pause(change) is None:
+            raise CommandError(
+                "--change-paragraph-pause takes seconds, "
+                f"{LIVE_PARAGRAPH_PAUSE_MIN:g} to {LIVE_PARAGRAPH_PAUSE_MAX:g}."
+            )
+        obeyed = live.set_paragraph_pause(change)
+        if obeyed is None:
+            _emit(
+                {"status": "not_running", "message": "No live transcript is running."}
+            )
+            return EXIT_NOT_STARTED
+        _emit(
+            {
+                "status": "changed",
+                "paragraph_pause": change,
+                "session": live.read_status(),
+                "message": None
+                if obeyed
+                else "The session has not said so yet; `live --status` will.",
+            }
+        )
+        return EXIT_DONE
     if args.pause or args.resume:
         obeyed = live.set_paused(args.pause)
         if obeyed is None:
@@ -1219,9 +1252,19 @@ def _live(args: argparse.Namespace) -> int:
         _emit({"status": "marked", "session": live.read_status()})
         return EXIT_DONE
     if args.check:
-        # Also while a session runs: Windows lets several listen at once.
-        heard = live.check_sound(microphone=not args.no_microphone)
-        _emit({"status": "checked", "session_running": live.is_running(), **heard})
+        # Also while a session runs: Windows lets several listen at once. How
+        # it stands meanwhile, and its answer, also go where the page reads
+        # them: "Test the sound" shows the levels while this listens.
+        try:
+            heard = live.check_sound(
+                microphone=not args.no_microphone, on_progress=live.write_check
+            )
+        except AppError as exc:
+            live.write_check({"status": live.STATE_FAILED, "message": str(exc)}, True)
+            raise
+        answer = {"status": "checked", "session_running": live.is_running(), **heard}
+        live.write_check(answer, sure=True)
+        _emit(answer)
         return EXIT_DONE
     if args.wait:
         return _live_wait(args)
@@ -1303,7 +1346,8 @@ def _live(args: argparse.Namespace) -> int:
             "languages": list(request.languages),
             "delay": request.delay,
             "who": request.who,
-            "paragraph_pause": request.paragraph_pause,
+            # What it ended with: the pause can be changed while it runs.
+            "paragraph_pause": result.paragraph_pause or request.paragraph_pause,
             "started_at": result.started_at,
             "seconds": result.seconds,
             "seconds_sent": result.seconds_sent,

@@ -111,7 +111,8 @@ finished stretch of speech to a text file, a second or two after it was said. It
    command, a compaction or your session. Then run **`live --wait` in the background**: it
    returns when the session has ended, however that came about, with the session's result,
    and that return is what tells you the meeting is over (step 4). Without options the
-   session takes what the user set in Settings on the page (kept in the app's database),
+   session takes what the user set in the Settings box of the page's Live tab (kept in
+   the app's database),
    else `.env`, else the app's own: any language (the model recognises it), the model's
    delay `low`, the labels for who speaks on, a paragraph that ends after a pause of one
    second, a stop after 10 minutes without speech, the
@@ -124,9 +125,14 @@ finished stretch of speech to a text file, a second or two after it was said. It
    by itself (0: never); `--title` asks for an AI title when the session ends although
    the setting is off (a fraction of a cent), `--no-title` leaves one session unnamed.
    `--keyword "<name>"`, repeated, for names and terms of the meeting if the user gave
-   any. Tell the user in a sentence or two that it is listening and where the
-   text goes (`session.transcript`), that a small window on their screen shows it and has
-   Stop, Pause, Mark and Copy all, that it ends by itself after `session.quiet_stop_minutes` minutes
+   any; without it the session takes `LIVE_KEYWORDS` (the page has no field for names), and
+   `--no-keywords` gives none. Tell the user in a sentence or two that it is listening and where the
+   text goes (`session.transcript`), that a small window on their screen shows it, with two
+   bars for how loud the two sides are, and has
+   Stop, Pause, Mark (only when they switched it on in the Settings box), Copy all and
+   Show all (the whole transcript opens in the window, to read back and copy), that the
+   window is left out of screenshots and screen sharing and is hidden and shown again
+   with a shortcut (`Ctrl+Shift+Space` unless they set another), that it ends by itself after `session.quiet_stop_minutes` minutes
    without speech, that it costs about $1 per hour of speech and nothing in silence, and
    that the other side should be told.
 
@@ -142,10 +148,17 @@ finished stretch of speech to a text file, a second or two after it was said. It
 2. **While it runs**, `live --status` answers `running` with `session`: `state` (`starting`
    for the first seconds, while it connects: no text yet), `transcript` (the file), `last`
    (the last paragraph written), `tail` (the words of the stretch still being spoken),
-   `languages`, `delay`, `who` and `paragraph_pause` (what it was started with; a change in
-   Settings holds from the next start, not for the session that runs), `seconds_sent` and `cost_usd`,
-   `quiet_seconds` (how long nothing has been said) and `quiet_stop_minutes`, and `paused`
-   (true while it was asked to hear nothing). `connected: false` means the connection to OpenAI is away
+   `languages`, `delay` and `who` (what it was started with; a change in
+   Settings holds from the next start, not for the session that runs), `paragraph_pause`
+   (the one setting that can be changed while it runs, see below), `seconds_sent` and `cost_usd`,
+   `quiet_seconds` (how long nothing has been said) and `quiet_stop_minutes`, `paused`
+   (true while it was asked to hear nothing), and `levels`: how loud each device was at its
+   loudest in the last second, in dBFS, under `speakers` (the call) and `microphone` (the
+   user); null for a device is no sound at all, about -44 and above counts as speech, and
+   the whole of it is null while the session does not listen (connecting, paused, over).
+   That answers "does it hear me" and "does it hear them" without a check: look twice, a
+   few seconds apart, while that side is talking; `speakers` that stays null then means the
+   call plays through another output device. `connected: false` means the connection to OpenAI is away
    and being opened again: tell the user, because what is said meanwhile is not
    transcribed. A `⚠️` line in the file marks speech that is missing there (a lost
    connection, a stretch that got no text): say so when an answer may depend on it. A `📌`
@@ -154,9 +167,13 @@ finished stretch of speech to a text file, a second or two after it was said. It
    the session was paused and where it went on: nothing between them was transcribed, on
    purpose. To answer "what did they just say" or "what do I
    answer to that", read the transcript file: it is plain text, paragraphs parted by a blank line, each
-   with the time it began, and the newest is at the end (a stretch ends after the pause
-   that was set, a second of quiet by default; a remark of one or two words within four seconds of its neighbour is added
-   to that paragraph instead of standing alone, so the last paragraph can still grow). After its
+   with the time it began, and the newest is at the end (a paragraph ends after the pause
+   that was set, a second of quiet by default, or where the other side takes over; somebody
+   who speaks on without such a pause stays in one paragraph, which then ends where a
+   sentence does once it is 30 seconds long, so the last paragraph can grow for a while and
+   may end in the middle of a sentence that is still being said; a remark of one or two
+   words within four seconds of its neighbour is added to that paragraph instead of
+   standing alone). After its
    time a paragraph may say who spoke: `Me:` is the user (only the microphone was loud),
    `Them:` everybody else in the call (the speakers were loud; they are not told apart),
    `Both:` the two in turns too quick to separate; a paragraph also ends where the other
@@ -174,6 +191,14 @@ finished stretch of speech to a text file, a second or two after it was said. It
    (or `live --mark` alone) puts a `📌` line into the transcript at this moment, for "mark
    this" or "remember this point"; it answers `marked`. All three answer `not_running`
    when no session runs.
+
+   **The paragraphs, while it runs.** When the user says that every sentence comes out as
+   a paragraph of its own (somebody who stops to think, or the user dictating), or that
+   everything runs together: `live --change-paragraph-pause <seconds>` (0.5 to 5; 2 to 3
+   for dictating) makes the running session end its paragraphs after that long a pause
+   from then on. It answers `changed` with the new `paragraph_pause` (`not_running`
+   without a session) and changes that one session only: what the next one starts with is
+   the field on the page's Live tab, or `--paragraph-pause`.
 3. **Stop it when the user says so** (or says the meeting is over): `live --stop --wait`
    asks the session to finish and returns its result in one step: `stopped`, the
    `transcript` file, `languages`, `delay`, `who`, `seconds_sent`, `cost_usd` (an
@@ -211,8 +236,8 @@ finished stretch of speech to a text file, a second or two after it was said. It
 | `running`, `idle` | 0 | `live --status`: a session is running, or none is (`session` then describes the last one). |
 | `stop_requested` | 0 | `live --stop` without `--wait` reached the running session; it finishes its last sentence and ends within seconds. |
 | `checked` | 0 | `live --check`: what the speakers and the microphone gave in five seconds (`parts`: device by device, in words). |
-| `paused`, `resumed`, `marked` | 0 | `live --pause`, `live --resume`, `live --mark`: the running session was told; `session` describes it. A `message` on the first two says the session has not confirmed it yet (`live --status` will show `paused`). |
-| `already_running`, `not_running` | 4 | A session is already running (one at a time: use it, or stop it first); nothing to stop, pause, resume or mark. `idle` with this code: `live --wait` when no session has ever run. |
+| `paused`, `resumed`, `marked`, `changed` | 0 | `live --pause`, `live --resume`, `live --mark`, `live --change-paragraph-pause`: the running session was told; `session` describes it. A `message` on all but `marked` says the session has not confirmed it yet (`live --status` will show `paused`, or the new `paragraph_pause`). |
+| `already_running`, `not_running` | 4 | A session is already running (one at a time: use it, or stop it first); nothing to stop, pause, resume, mark or change. `idle` with this code: `live --wait` when no session has ever run. |
 | `failed` | 1 | `message` says why; `transcript` still holds what was written before. |
 
 Never start a live transcript on your own, and never leave one running after the user said

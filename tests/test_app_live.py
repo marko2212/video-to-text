@@ -11,17 +11,15 @@ import db
 import live
 
 # The page opens its database before it draws anything: what every live
-# transcript starts with is kept there, and set on the Settings tab. As on the
-# page, Settings is filled first and stands last.
+# transcript starts with is kept there, and set in the Live tab's own Settings
+# box (since the evening of 2026-12-06; the Settings tab had them before).
 _SCRIPT = """
 import streamlit as st
 import app
 import db
 
 db.init_db()
-tab, settings = st.tabs(["Live", "Settings"])
-with settings:
-    app.render_live_settings(st.session_state.get("locked", False))
+(tab,) = st.tabs(["Live"])
 with tab:
     app.render_live_tab(st.session_state.get("locked", False))
 """
@@ -60,7 +58,13 @@ def session(monkeypatch) -> dict:
     world["checks"] = []
     world["pauses"] = []
     world["paused"] = False
-    world["marks"] = 0
+    # The pauses asked of the running session, and the test of the sound: what
+    # it found ("heard"), whether it is still listening, and what it says
+    # meanwhile ("progress").
+    world["changes"] = []
+    world["heard"] = None
+    world["listening"] = False
+    world["progress"] = None
 
     def start(key, languages, keywords, microphone, delay, who, quiet, window, pause):
         world["started"].append((key, languages, keywords, microphone))
@@ -86,14 +90,15 @@ def session(monkeypatch) -> dict:
 
         return ask
 
-    def mark(words: str = "") -> bool:
-        world["marks"] += 1
-        return True
+    def change(seconds: float) -> bool:
+        if world["running"]:
+            world["changes"].append(seconds)
+        return world["running"]
 
     monkeypatch.setattr(live, "pause_asked", lambda: world["paused"])
     monkeypatch.setattr(live, "request_pause", pause(True))
     monkeypatch.setattr(live, "request_resume", pause(False))
-    monkeypatch.setattr(live, "request_mark", mark)
+    monkeypatch.setattr(live, "request_paragraph_pause", change)
 
     def stop():
         world["stopped"] += 1
@@ -105,13 +110,18 @@ def session(monkeypatch) -> dict:
     monkeypatch.setattr(live, "read_status", lambda: world["status"])
     monkeypatch.setattr(live, "read_text", lambda path: world["text"] if path else "")
 
-    def check(microphone):
+    def start_check(microphone):
         world["checks"].append(microphone)
-        return world["heard"]
+        return world.get("no_check")
+
+    def check_answer():
+        return None if world["listening"] else world["heard"]
 
     monkeypatch.setattr(live, "start_process", start)
     monkeypatch.setattr(live, "stop_and_wait", stop)
-    monkeypatch.setattr(live, "check_process", check)
+    monkeypatch.setattr(live, "start_check", start_check)
+    monkeypatch.setattr(live, "check_answer", check_answer)
+    monkeypatch.setattr(live, "read_check", lambda: world["progress"])
     return world
 
 
@@ -127,8 +137,9 @@ def _button(test: AppTest, key: str):
 
 
 def _settings(test: AppTest):
-    """The Settings tab of the tests' page."""
-    return test.tabs[1]
+    """The Live tab's Settings box, where every live setting but the pause is."""
+    # With an icon, a test page counts an expander among the "status" boxes.
+    return next(box for box in test.status if box.label == "Settings")
 
 
 def _tab(test: AppTest):
@@ -142,7 +153,9 @@ def _texts(test: AppTest) -> str:
     return "\n".join(said + [fold.label for fold in test.expander])
 
 
-_RUNNING_BUTTONS = ["live_stop", "live_pause", "live_mark"]
+# No Mark among them: that is in the small window, which is what is in sight
+# during a call (the owner, 2026-12-06).
+_RUNNING_BUTTONS = ["live_stop", "live_pause"]
 
 
 def _start(test: AppTest) -> AppTest:
@@ -157,9 +170,23 @@ def _start(test: AppTest) -> AppTest:
     return test.run()
 
 
+def _components(test: AppTest, name: str) -> list:
+    """What each of the page's own components of that name was given to show."""
+    return [
+        json.loads(component.proto.json)
+        for component in test.get("bidi_component")
+        if component.proto.component_name == name
+    ]
+
+
 def _copy_all(test: AppTest) -> list[str]:
     """What each "Copy all" button on the page would put on the clipboard."""
-    return [json.loads(button.proto.json) for button in test.get("bidi_component")]
+    return _components(test, "live_copy_all")
+
+
+def _meters(test: AppTest) -> list[dict]:
+    """The bars for how loud each side is, as each meter on the page has them."""
+    return _components(test, "live_levels")
 
 
 def test_before_any_session_the_tab_offers_start_and_says_what_it_costs(session):
@@ -174,9 +201,13 @@ def test_before_any_session_the_tab_offers_start_and_says_what_it_costs(session)
     assert not test.exception
 
 
-def test_start_passes_the_settings_and_the_running_session_is_shown(session):
+def test_start_passes_the_settings_and_the_running_session_is_shown(
+    session, monkeypatch
+):
+    # Names and terms come only from `.env` (the page has no field for them).
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan, Teams")
+    config.get_settings.cache_clear()
     test = _run()
-    test.text_input(key="live_keywords").set_value("Smart Scan, Teams")
     session["text"] = _TEXT
 
     _start(test)
@@ -192,7 +223,7 @@ def test_start_passes_the_settings_and_the_running_session_is_shown(session):
     assert not test.exception
 
 
-def test_a_running_session_says_what_it_started_with_and_that_it_keeps_it(session):
+def test_a_running_session_says_what_it_started_with_and_what_can_be_changed(session):
     """Changed in the middle of a session, the language and the delay did nothing."""
     session.update(running=True, text=_TEXT)
     session["status"] = _status(
@@ -203,9 +234,86 @@ def test_a_running_session_says_what_it_started_with_and_that_it_keeps_it(sessio
 
     assert (
         "Languages: sr, en · a paragraph ends after 2.5 s of quiet · the model's "
-        "delay: xhigh · who speaks is marked. This session keeps what it started "
-        "with; a change on the Settings tab holds from the next Start."
+        "delay: xhigh · who speaks is marked. The pause can be changed under "
+        "**Settings** above while it listens; the rest is what the session started "
+        "with, and a change there holds from the next Start."
     ) in said
+
+
+def test_the_pause_can_be_changed_while_a_session_listens(session):
+    """Sentences that come out as paragraphs of their own are seen only then."""
+    session.update(running=True, status=_status(live.STATE_RUNNING), text=_TEXT)
+    test = _run()
+    # In the Settings box, which stands over the running session too.
+    box = _settings(test).number_input(key="live_pause_box")
+    assert (box.value, box.min, box.max, box.step) == (1.0, 0.5, 5.0, 0.5)
+
+    box.set_value(2.5).run()
+
+    # Asked of the session that runs, and kept for the next one.
+    assert session["changes"] == [2.5]
+    assert db.get_preferences() == {"live_paragraph_pause": "2.5"}
+    assert [button.key for button in test.button] == _RUNNING_BUTTONS
+    assert not test.exception
+
+
+def test_a_running_session_shows_how_loud_each_side_is(session):
+    session.update(running=True, text=_TEXT)
+    session["status"] = _status(
+        live.STATE_RUNNING, levels={"speakers": -20.0, "microphone": -50.0}
+    )
+
+    test = _run()
+
+    assert _meters(test) == [
+        {
+            "bars": [
+                {"name": "Speakers", "share": 0.8, "loud": True},
+                # Too quiet to count as speech: a little of the bar, in grey.
+                {"name": "Microphone", "share": 0.2, "loud": False},
+            ],
+            "note": "",
+        }
+    ]
+    meter = next(
+        component
+        for component in test.get("bidi_component")
+        if component.proto.component_name == "live_levels"
+    )
+    # The bars are built only when the devices change, and moved otherwise:
+    # that is what lets them glide (seen in a browser; here only that the
+    # script still says so).
+    assert "if (meter.dataset.names !== names) {" in meter.proto.js_content
+    assert "transition: width" in meter.proto.css_content
+
+    # No sound at all from one side, and a session without a microphone.
+    session["status"] = _status(
+        live.STATE_RUNNING, levels={"speakers": None, "microphone": -20.0}
+    )
+    test.run()
+    assert _meters(test)[0]["bars"][0] == {
+        "name": "Speakers",
+        "share": 0.0,
+        "loud": False,
+    }
+    session["status"] = _status(live.STATE_RUNNING, levels={"speakers": -20.0})
+    test.run()
+    assert [bar["name"] for bar in _meters(test)[0]["bars"]] == ["Speakers"]
+    assert not test.exception
+
+
+def test_no_levels_are_shown_while_nothing_is_heard(session):
+    levels = {"speakers": -20.0, "microphone": -20.0}
+    # A session of a version before the levels says nothing about them.
+    session.update(running=True, status=_status(live.STATE_RUNNING), text=_TEXT)
+    assert _meters(_run()) == []
+    # Paused: nothing is heard, whatever the last status still says.
+    session["status"] = _status(live.STATE_RUNNING, levels=levels)
+    session["paused"] = True
+    assert _meters(_run()) == []
+    session["paused"] = False
+    session["status"] = _status(live.STATE_STARTING, levels=None)
+    assert _meters(_run()) == []
 
 
 def test_a_session_can_be_paused_and_goes_on_from_the_tab(session):
@@ -215,11 +323,7 @@ def test_a_session_can_be_paused_and_goes_on_from_the_tab(session):
     _button(test, "live_pause").click().run()
 
     assert session["paused"]
-    assert [button.key for button in test.button] == [
-        "live_stop",
-        "live_resume",
-        "live_mark",
-    ]
+    assert [button.key for button in test.button] == ["live_stop", "live_resume"]
     assert "nothing is heard or transcribed until **Resume**" in test.warning[0].value
     assert "Paused · started 2026-12-04 23:30:00" in _texts(test)
     # The text so far stays where it was.
@@ -243,29 +347,25 @@ def test_a_pause_made_elsewhere_shows_on_the_tab(session):
     assert "live_resume" in [button.key for button in test.button]
 
 
-def test_a_moment_is_marked_from_the_tab(session):
-    session.update(running=True, status=_status(live.STATE_RUNNING), text=_TEXT)
-    test = _run()
-
-    _button(test, "live_mark").click().run()
-
-    assert session["marks"] == 1
-    assert [button.key for button in test.button] == _RUNNING_BUTTONS
-    assert not test.exception
-
-
 def test_the_tab_says_what_is_set_and_where_to_change_it(session):
     test = _run()
 
     said = _texts(test)
     assert (
-        "Languages: any · a paragraph ends after 1 s of quiet · the model's "
-        "delay: low · who speaks is marked (Me / Them). To change these, open "
-        "the **Settings** tab."
+        "Languages: any · a paragraph ends after 1 s of quiet · the model's delay: "
+        "low · who speaks is marked (Me / Them). To change these, open **Settings** "
+        "above."
     ) in said
-    # Not on the tab any more: one place to set them.
-    assert [field.key for field in _tab(test).text_input] == ["live_keywords"]
-    assert not _tab(test).selectbox
+    # Every setting has one place, the box: the pause and the microphone too
+    # (the owner, 2026-12-06 evening: "move this up into the settings").
+    box = _settings(test)
+    outside = [
+        widget.key
+        for kind in ("text_input", "number_input", "selectbox", "checkbox")
+        for widget in getattr(_tab(test), kind)
+        if widget.key not in [inner.key for inner in getattr(box, kind)]
+    ]
+    assert outside == []
 
     test.checkbox(key="live_microphone").uncheck().run()
 
@@ -360,18 +460,64 @@ def test_an_emptied_languages_field_means_any_language_and_is_kept(
     assert not again.exception
 
 
-def test_an_emptied_terms_field_means_none_whatever_the_settings_say(
-    session, monkeypatch
-):
-    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
-    config.get_settings.cache_clear()
+def test_the_page_has_no_field_for_names_and_sends_none_it_once_kept(session):
+    """The owner, 2026-12-06 evening: "hide it completely, I do not need it"."""
+    db.init_db()
+    # What the field kept, and the switch that hid it, before they went.
+    db.set_preference("live_keywords", "Smart Scan")
+    db.set_preference("live_keywords_shown", config.PREFERENCE_ON)
     test = _run()
-    assert test.text_input(key="live_keywords").value == "Smart Scan"
-    test.text_input(key="live_keywords").set_value("")
+
+    assert "live_keywords" not in [field.key for field in test.text_input]
+    assert "Names and terms" not in _texts(test)
 
     _button(test, "live_start").click().run()
 
+    # Names out of sight are not sent.
     assert session["started"][0][2] == ()
+
+
+def test_the_live_settings_are_one_box_on_the_tab_closed_until_opened(session):
+    """The owner, 2026-12-06 evening: "a folding box called Settings on the
+    Live tab, where I set everything and close it"."""
+    test = _run()
+
+    box = _settings(test)
+    assert box.proto.icon == ":material/tune:"
+    assert not box.proto.expanded
+    # First on the tab, under its heading: above the start form.
+    assert list(_tab(test).children.values())[1].label == "Settings"
+    assert [widget.key for widget in [*box.text_input, *box.selectbox]] == [
+        "live_languages",
+        "live_window_hotkey_box",
+        "live_delay",
+    ]
+    assert [field.key for field in box.number_input] == [
+        "live_pause_box",
+        "live_quiet_box",
+    ]
+    assert [widget.key for widget in box.checkbox] == [
+        "live_microphone",
+        "live_who_box",
+        "live_window_box",
+        "live_window_mark_box",
+        "live_window_private_box",
+    ]
+    # One short line over Start (the owner: the three sentences were too much).
+    assert (
+        "Writes down a call as it happens, from the speakers and the microphone."
+        in [line.value for line in _tab(test).markdown]
+    )
+    box.checkbox(key="live_microphone").uncheck().run()
+
+    _start(test)
+
+    # The box stays over the running session, with the pause in it.
+    assert session["started"][0][3] is False
+    assert _settings(test).number_input(key="live_pause_box").value == 1.0
+    assert not _settings(test).checkbox(key="live_microphone").value
+    assert "change there holds from the next Start" in _texts(test)
+    assert not test.exception
 
 
 def test_the_delay_is_envs_until_one_was_chosen_or_is_no_longer_offered(
@@ -549,7 +695,7 @@ def test_a_session_started_here_that_ends_at_once_is_shown_open(session):
 def test_stop_keeps_what_was_chosen_and_typed_on_the_tab(session):
     """The rerun after Stop reset the answer model, and the form its fields."""
     test = _run()
-    test.text_input(key="live_keywords").set_value("Teams")
+    test.checkbox(key="live_microphone").uncheck()
     session["text"] = _TEXT
     _start(test)
     nano = config.ANSWER_MODELS[1]
@@ -558,7 +704,7 @@ def test_stop_keeps_what_was_chosen_and_typed_on_the_tab(session):
     _button(test, "live_stop").click().run()
 
     assert test.selectbox(key="live_answer_model").value == nano
-    assert test.text_input(key="live_keywords").value == "Teams"
+    assert not test.checkbox(key="live_microphone").value
     assert not test.exception
 
 
@@ -745,28 +891,30 @@ def test_a_session_is_told_when_to_end_by_itself_and_to_show_its_window(session)
     assert db.get_preferences() == {}
 
 
-def test_the_pause_that_ends_a_paragraph_is_set_once_and_given_to_each_session(
+def test_the_pause_that_ends_a_paragraph_is_set_on_the_tab_and_kept(
     session, monkeypatch
 ):
     """A speaker who stops to think got a paragraph for every half sentence."""
     monkeypatch.setenv("LIVE_PARAGRAPH_PAUSE", "1.5")
     config.get_settings.cache_clear()
     test = _run()
-    box = _settings(test).number_input(key="live_pause_box")
+    box = _tab(test).number_input(key="live_pause_box")
     assert (box.value, box.min, box.max, box.step) == (1.5, 0.5, 5.0, 0.5)
-    assert "a paragraph ends after 1.5 s of quiet" in _texts(test)
 
     box.set_value(2.5).run()
 
     assert db.get_preferences() == {"live_paragraph_pause": "2.5"}
-    # The tab follows at once, and so does another visit.
-    assert "a paragraph ends after 2.5 s of quiet" in _texts(test)
+    # Nothing runs: there is no session to ask.
+    assert session["changes"] == []
+    # Another visit: a new browser session.
     again = _run()
-    assert _settings(again).number_input(key="live_pause_box").value == 2.5
+    assert _tab(again).number_input(key="live_pause_box").value == 2.5
 
-    _button(again, "live_start").click().run()
+    _start(again)
 
     assert session["pauses"] == [2.5]
+    # The same field stands beside the session that runs, with the same value.
+    assert again.number_input(key="live_pause_box").value == 2.5
     assert not again.exception
 
 
@@ -790,6 +938,84 @@ def test_the_quiet_minutes_and_the_window_are_kept_from_settings(session):
     _settings(again).number_input(key="live_quiet_box").set_value(25.0).run()
     _settings(again).checkbox(key="live_window_box").check().run()
     assert db.get_preferences() == {"live_quiet_stop": "25", "live_window": "on"}
+
+
+def test_mark_in_the_small_window_is_off_until_settings_switches_it_on(session):
+    """The owner, 2026-12-06: "give me an option in Settings to switch this off",
+    then "this should be unticked by default"."""
+    test = _run()
+    switch = _settings(test).checkbox(key="live_window_mark_box")
+    assert switch.label == "Mark button in the small window"
+    assert not switch.value
+    assert db.get_preferences() == {}
+
+    switch.check().run()
+
+    assert db.get_preferences() == {"live_window_mark": "on"}
+    assert live.chosen_settings().window_mark
+    # Another visit: a new browser session.
+    again = _run()
+    assert _settings(again).checkbox(key="live_window_mark_box").value
+    _settings(again).checkbox(key="live_window_mark_box").uncheck().run()
+    assert db.get_preferences() == {"live_window_mark": "off"}
+    assert not live.chosen_settings().window_mark
+    assert not again.exception
+
+
+def test_the_window_can_be_let_into_screenshots_in_settings(session):
+    """The owner, 2026-12-07: a screenshot does not catch the small window. It
+    is left out on purpose, and there is a switch for taking a picture of it."""
+    test = _run()
+    switch = _settings(test).checkbox(key="live_window_private_box")
+    assert switch.label == (
+        "Keep the small window out of screenshots and screen sharing"
+    )
+    assert switch.value
+    assert db.get_preferences() == {}
+
+    switch.uncheck().run()
+
+    assert db.get_preferences() == {"live_window_private": "off"}
+    assert not live.chosen_settings().window_private
+    again = _run()
+    assert not _settings(again).checkbox(key="live_window_private_box").value
+    _settings(again).checkbox(key="live_window_private_box").check().run()
+    assert db.get_preferences() == {"live_window_private": "on"}
+    assert live.chosen_settings().window_private
+    assert not again.exception
+
+
+def test_the_shortcut_of_the_small_window_is_set_in_settings(session):
+    """The owner, 2026-12-07: a shortcut that hides the window and shows it."""
+    test = _run()
+    field = _settings(test).text_input(key="live_window_hotkey_box")
+    assert field.label == "Shortcut that hides and shows the small window"
+    # The app's own until another is typed; nothing is stored for that.
+    assert field.value == "Ctrl+Shift+Space"
+    assert db.get_preferences() == {}
+
+    field.set_value(" alt + f9 ").run()
+
+    # Stored and shown as the app writes one.
+    assert db.get_preferences() == {"live_window_hotkey": "Alt+F9"}
+    assert _settings(test).text_input(key="live_window_hotkey_box").value == "Alt+F9"
+    assert live.chosen_settings().window_hotkey == "Alt+F9"
+
+    # What is no shortcut is not stored, and the box says so.
+    _settings(test).text_input(key="live_window_hotkey_box").set_value("a").run()
+    assert db.get_preferences() == {"live_window_hotkey": "Alt+F9"}
+    said = _settings(test).error[0].value
+    assert "Not a shortcut the app takes: a. It was not saved." in said
+
+    # Emptied: no shortcut at all, kept as that.
+    _settings(test).text_input(key="live_window_hotkey_box").set_value("").run()
+    assert db.get_preferences() == {"live_window_hotkey": ""}
+    assert live.chosen_settings().window_hotkey == ""
+    assert not _settings(test).error
+    again = _run()
+    assert _settings(again).text_input(key="live_window_hotkey_box").value == ""
+    assert not test.exception
+    assert not again.exception
 
 
 def test_env_says_when_a_session_ends_until_settings_do(session, monkeypatch):
@@ -869,6 +1095,8 @@ def test_the_sound_can_be_tested_before_a_session_is_started(session):
     _button(test, "live_check").click().run()
 
     assert session["checks"] == [True]
+    # Its answer was there at the page's first look: no bars are left.
+    assert _meters(test) == []
     # A line a device.
     assert [box.value for box in test.success] == [arrives, hears]
     levels = _texts(test)
@@ -876,7 +1104,7 @@ def test_the_sound_can_be_tested_before_a_session_is_started(session):
     assert "Microphone: 3.2 s of sound, -21.5 dBFS at its loudest" in levels
     # Nothing was started by it, and the answer stays through the next click.
     assert session["started"] == []
-    test.text_input(key="live_keywords").set_value("Teams").run()
+    test.number_input(key="live_pause_box").set_value(2.0).run()
     assert [box.value for box in test.success] == [arrives, hears]
 
     _start(test)
@@ -939,3 +1167,71 @@ def test_a_test_of_the_sound_that_fails_says_why(session):
 
     assert test.error[0].value == "No output device."
     assert not test.exception
+
+    # One that could not even be started: said at once, and nothing is waited for.
+    session["no_check"] = "The sound check could not be started."
+    _button(test, "live_check").click().run()
+    assert test.error[0].value == "The sound check could not be started."
+    assert not _button(test, "live_check").disabled
+
+
+def test_while_the_sound_is_tested_the_bars_move_and_the_seconds_count_down(session):
+    """Five silent seconds and then one answer read as "the test does not work"."""
+    arrives = "The speakers' sound arrives."
+    session["listening"] = True
+    test = _run()
+
+    _button(test, "live_check").click().run()
+
+    # The devices are being opened (about two seconds): nothing is heard yet,
+    # so nothing is asked for and nothing counts down.
+    opening = "Opening the speakers and the microphone…"
+    assert _meters(test) == [{"bars": [], "note": opening}]
+    waiting = "Listening: play something, and say something…"
+    # Neither a session nor another test is started meanwhile.
+    assert _button(test, "live_start").disabled
+    assert _button(test, "live_check").disabled
+
+    session["progress"] = {
+        "left": 3.2,
+        "levels": {"speakers": None, "microphone": -20.0},
+    }
+    test.run()
+
+    assert _meters(test) == [
+        {
+            "bars": [
+                {"name": "Speakers", "share": 0.0, "loud": False},
+                {"name": "Microphone", "share": 0.8, "loud": True},
+            ],
+            "note": f"{waiting} 4 s",
+        }
+    ]
+    session["progress"] = {"left": 0.0, "levels": {"speakers": -20.0}}
+    test.run()
+    assert _meters(test)[0]["note"] == f"{waiting} 0 s"
+    assert not test.success and not test.exception
+
+    # Its answer takes the bars' place, and the buttons are back.
+    session["listening"] = False
+    session["heard"] = {
+        "status": "checked",
+        "speakers": _side(True, "Headphones"),
+        "microphone": None,
+        "parts": [_part("speakers", live.CHECK_OK, arrives)],
+        "message": arrives,
+    }
+    test.run()
+
+    assert _meters(test) == []
+    assert [box.value for box in test.success] == [arrives]
+    assert not _button(test, "live_start").disabled
+    assert not _button(test, "live_check").disabled
+    assert session["checks"] == [True]
+
+    # Tested once more: while that one listens, the answer before it is not
+    # shown as if it were this one's.
+    session.update(listening=True, progress=None)
+    _button(test, "live_check").click().run()
+    assert not test.success
+    assert [meter["note"] for meter in _meters(test)] == [opening]

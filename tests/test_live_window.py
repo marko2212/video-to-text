@@ -44,6 +44,7 @@ def test_a_listening_session_shows_how_long_and_the_newest_words():
             live_window.BUTTON_PAUSE,
             live_window.BUTTON_MARK,
             live_window.BUTTON_COPY,
+            live_window.BUTTON_OPEN,
         ),
     )
     assert not shown.over
@@ -61,6 +62,7 @@ def test_a_paused_session_says_so_and_offers_to_go_on():
             live_window.BUTTON_RESUME,
             live_window.BUTTON_MARK,
             live_window.BUTTON_COPY,
+            live_window.BUTTON_OPEN,
         ),
     )
     # A pause is quiet like any other: the window says when it ends by itself.
@@ -79,9 +81,207 @@ def test_the_small_buttons_follow_what_can_be_done():
     assert connecting.controls == ()
     # A pause, a mark and a copy do not need the connection.
     assert live_window.BUTTON_PAUSE in away.controls
-    # After the end only the text is left to take.
-    assert over.controls == failed.controls == (live_window.BUTTON_COPY,)
+    # After the end only the text is left: to take, and to read.
+    text_only = (live_window.BUTTON_COPY, live_window.BUTTON_OPEN)
+    assert over.controls == failed.controls == text_only
     assert nothing_said.controls == ()
+
+
+def test_mark_is_a_small_button_only_while_settings_gives_it_one(monkeypatch):
+    """The owner, 2026-12-06: "give me an option in Settings to switch this off"."""
+    import db
+
+    assert list(live_window.small_buttons(True)) == [
+        live_window.BUTTON_PAUSE,
+        live_window.BUTTON_MARK,
+        live_window.BUTTON_COPY,
+        live_window.BUTTON_OPEN,
+    ]
+    assert list(live_window.small_buttons(False)) == [
+        live_window.BUTTON_PAUSE,
+        live_window.BUTTON_COPY,
+        live_window.BUTTON_OPEN,
+    ]
+    db.init_db()
+    assert not live_window.has_mark()
+    db.set_preference(live.PREFERENCE_WINDOW_MARK, live.WINDOW_ON)
+    assert live_window.has_mark()
+
+    # A choice that cannot be read leaves the window as when nothing was
+    # chosen: without Mark.
+    def unreadable():
+        raise OSError("the history database is locked")
+
+    monkeypatch.setattr(live, "chosen_settings", unreadable)
+    assert not live_window.has_mark()
+
+
+def test_the_whole_transcript_can_be_opened_for_as_long_as_there_is_a_file():
+    """The owner, 2026-12-07: "a button that opens it, to see who said what and
+    when and to select that text, without going back to the browser"."""
+    listening = live_window.view(_status(), True)
+    paused = live_window.view(_status(paused=True), True)
+    over = live_window.view(_status(live.STATE_STOPPED), False)
+    connecting = live_window.view(_status(live.STATE_STARTING), True)
+
+    assert live_window.BUTTON_OPEN in listening.controls
+    assert live_window.BUTTON_OPEN in paused.controls
+    assert live_window.BUTTON_OPEN in over.controls
+    assert live_window.BUTTON_OPEN not in connecting.controls
+    # The button has room for what it says while the text is open, and Copy
+    # all for what it says while a part is selected.
+    widths = live_window.small_buttons(False)
+    assert widths[live_window.BUTTON_OPEN] >= len(live_window.BUTTON_SHUT)
+    assert widths[live_window.BUTTON_COPY] >= len(live_window.BUTTON_COPY_PART)
+
+
+def test_the_opened_transcript_colours_the_times_and_the_sides():
+    text = (
+        "(0:05) Me: Good morning.\n\n"
+        "(1:02:10) Them: Morning. Shall we start?\n\n"
+        "📌 (1:02:30) Marked.\n\n"
+        "(1:03:00) Both: Yes.\n\n"
+        "(1:04:00) No side known (0:10) in here."
+    )
+
+    stretches = live_window.styled(text)
+
+    assert "".join(stretch for stretch, _ in stretches) == text
+    assert [pair for pair in stretches if pair[1]] == [
+        ("(0:05)", live_window.STYLE_TIME),
+        ("Me:", config.LIVE_WHO_ME),
+        ("(1:02:10)", live_window.STYLE_TIME),
+        ("Them:", config.LIVE_WHO_THEM),
+        ("(1:03:00)", live_window.STYLE_TIME),
+        ("Both:", config.LIVE_WHO_BOTH),
+        ("(1:04:00)", live_window.STYLE_TIME),
+    ]
+    # More of a paragraph, as the file gets it: nothing in it is a beginning.
+    more = " and Them: said (0:12) so."
+    assert live_window.styled(more) == [(more, "")]
+    assert live_window.styled("") == []
+
+
+def test_only_what_is_new_is_added_to_the_opened_transcript():
+    shown = "(0:05) Me: Good morning."
+
+    assert live_window.grown(shown, shown) == ""
+    assert live_window.grown(shown, f"{shown} How are you?") == " How are you?"
+    assert live_window.grown("", shown) == shown
+    # Another session's file: everything is shown anew.
+    assert live_window.grown(shown, "(0:01) Them: Hello.") is None
+
+
+def test_the_window_is_left_out_of_captures_until_settings_lets_it_in(monkeypatch):
+    """The owner, 2026-12-07: a screenshot does not catch the window. That is on
+    purpose, and can be switched off to take a picture of it."""
+    import db
+
+    db.init_db()
+    assert live_window.is_private()
+    db.set_preference(live.PREFERENCE_WINDOW_PRIVATE, live.WINDOW_OFF)
+    assert not live_window.is_private()
+    db.set_preference(live.PREFERENCE_WINDOW_PRIVATE, live.WINDOW_ON)
+    assert live_window.is_private()
+
+    # A choice that cannot be read: the words of a meeting stay out of sight.
+    def unreadable():
+        raise OSError("the history database is locked")
+
+    monkeypatch.setattr(live, "chosen_settings", unreadable)
+    assert live_window.is_private()
+
+
+def test_the_window_has_the_shortcut_that_settings_holds(monkeypatch):
+    import db
+    import hotkey
+
+    db.init_db()
+    own = hotkey.parse(config.LIVE_WINDOW_HOTKEY)
+    assert own is not None
+    assert live_window.shortcut() == own
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, "Alt+F9")
+    assert live_window.shortcut() == hotkey.Hotkey(hotkey.MODIFIER_ALT, 0x78, "Alt+F9")
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, "")
+    assert live_window.shortcut() is None
+
+    def unreadable():
+        raise OSError("the history database is locked")
+
+    monkeypatch.setattr(live, "chosen_settings", unreadable)
+    assert live_window.shortcut() is None
+
+
+def test_a_shortcut_counts_its_presses_and_asks_nothing_of_windows_until_started():
+    import hotkey
+
+    waiting = live_window.Shortcut(hotkey.parse("ctrl+shift+space"))
+
+    assert not waiting.registered
+    assert waiting.pressed() == 0
+    for _ in range(3):
+        waiting._presses.put(1)
+    assert waiting.pressed() == 3
+    assert waiting.pressed() == 0
+    # Stopping one that never started asks nothing of Windows either.
+    waiting.stop()
+
+
+def test_a_shortcut_is_not_registered_where_there_is_no_windows(monkeypatch):
+    import hotkey
+
+    monkeypatch.setattr(live_window.sys, "platform", "linux")
+    waiting = live_window.Shortcut(hotkey.parse("ctrl+shift+space"))
+
+    assert waiting.start() is False
+    assert not waiting.registered
+
+
+def test_a_listening_session_shows_how_loud_each_side_is():
+    loud, faint = -20.0, -50.0
+    heard = _status(levels={"speakers": loud, "microphone": None})
+    both = _status(levels={"speakers": faint, "microphone": loud})
+
+    # Named as the transcript names the sides; an empty bar for no sound at all.
+    assert live_window.view(heard, True).levels == (
+        ("Them", live.level_share(loud), True),
+        ("Me", 0.0, False),
+    )
+    # Sound too quiet to count as speech fills its bar a little, and is not speech.
+    them, me = live_window.view(both, True).levels
+    assert 0.0 < them[1] < me[1] and (them[2], me[2]) == (False, True)
+    # One bar for a session without a microphone, one for a recording.
+    assert [
+        bar[0]
+        for bar in live_window.view(_status(levels={"speakers": loud}), True).levels
+    ] == ["Them"]
+    assert [
+        bar[0]
+        for bar in live_window.view(_status(levels={"recording": loud}), True).levels
+    ] == ["Sound"]
+    # Still shown while the connection is away or the session is about to end:
+    # the sound arrives all the same.
+    assert live_window.view(
+        _status(levels={"speakers": loud}, connected=False), True
+    ).levels
+    assert live_window.view(
+        _status(levels={"speakers": loud}, quiet_seconds=560), True
+    ).levels
+
+
+def test_no_levels_are_shown_while_nothing_is_heard():
+    levels = {"speakers": -20.0, "microphone": -20.0}
+
+    # A session of a version before the levels says nothing about them.
+    assert live_window.view(_status(), True).levels == ()
+    assert live_window.view(_status(levels=None), True).levels == ()
+    assert live_window.view(_status(levels=levels, paused=True), True).levels == ()
+    assert (
+        live_window.view(_status(live.STATE_STARTING, levels=levels), True).levels == ()
+    )
+    assert (
+        live_window.view(_status(live.STATE_STOPPED, levels=levels), False).levels == ()
+    )
 
 
 def test_the_words_still_being_spoken_come_before_the_last_paragraph():
@@ -167,7 +367,7 @@ def test_a_session_that_was_told_to_stop_sums_up_and_goes():
         live_window.BUTTON_CLOSE,
         over=True,
         news=False,
-        controls=(live_window.BUTTON_COPY,),
+        controls=(live_window.BUTTON_COPY, live_window.BUTTON_OPEN),
     )
     silent = _status(live.STATE_STOPPED, paragraphs=0, cost_usd=0.0)
     assert live_window.view(silent, False).line == "Nothing was said."

@@ -247,6 +247,30 @@ def test_speech_without_any_pause_is_cut_at_the_longest_turn():
     assert kinds(detector.flush()) == ["commit"]
 
 
+def test_a_turn_that_ends_by_its_length_says_so():
+    """The first whole meeting, 2026-12-07: three paragraphs in four ended inside
+    a sentence, at the 15 s of a turn. Such a turn now says that its speaker had
+    not stopped."""
+    long_speech = speech(config.LIVE_SOFT_TURN_SECONDS + 1)
+
+    def cuts(steps):
+        return [step.cut for step in steps if step.kind == "commit"]
+
+    # A short quiet ends the long turn (by its length); the pause ends the next.
+    soft = live.PauseDetector(pause_ms=1500)
+    assert cuts(soft.feed(long_speech + quiet(0.3) + tone(2) + quiet(1.5))) == [
+        True,
+        False,
+    ]
+    # Speech without any quiet is cut at the longest turn; the end of the sound
+    # is no cut.
+    longest = live.PauseDetector()
+    assert cuts(longest.feed(speech(config.LIVE_MAX_TURN_SECONDS + 5))) == [True]
+    assert cuts(longest.flush()) == [False]
+    # A young turn ends only at the pause that is set.
+    assert cuts(live.PauseDetector().feed(tone(2) + quiet(1))) == [False]
+
+
 def test_the_end_of_the_sound_closes_the_open_turn():
     detector = live.PauseDetector()
     detector.feed(tone(1))
@@ -751,10 +775,14 @@ def _spoken(
     ended: float,
     text: str,
     side: str = "",
+    cut: bool = False,
 ) -> None:
-    """One whole turn: its speech from ``began`` to ``ended``, its side, its text."""
+    """One whole turn: its speech from ``began`` to ``ended``, its side, its text.
+
+    ``cut``: it ended by its length, not by a pause.
+    """
     transcript.turn_started(began)
-    transcript.turn_ended(ended, side)
+    transcript.turn_ended(ended, side, cut)
     transcript.handle(_committed(f"at {began}"))
     transcript.handle(_completed(f"at {began}", text))
 
@@ -827,6 +855,139 @@ def test_three_words_are_a_paragraph_of_their_own(tmp_path):
         "(0:11) Yes, of course.\n\n"
         "(0:13) And now the second one."
     )
+
+
+def test_a_turn_cut_by_its_length_goes_on_in_the_same_paragraph(tmp_path):
+    """The first whole meeting, 2026-12-07: "…but some suppliers may have" was one
+    paragraph and "Inventory on the west side…" the next, every 15 s."""
+    heard = []
+    transcript = live.LiveTranscript(tmp_path / "t.txt", heard.append, pause=1.5)
+
+    _spoken(transcript, 0.0, 15.4, "We wanted to say that some may have", cut=True)
+    _spoken(transcript, 15.8, 27.0, "Inventory on both sides of the country.", cut=True)
+    # The same speaker again, but after a pause as long as the one that is set.
+    _spoken(transcript, 28.5, 35.0, "A new thought after a real pause.")
+    # A turn that ended at a pause is the end of its paragraph, as before.
+    _spoken(transcript, 35.4, 40.0, "And one that follows at once.")
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:00) We wanted to say that some may have Inventory on both sides of "
+        "the country.\n\n"
+        "(0:28) A new thought after a real pause.\n\n"
+        "(0:35) And one that follows at once."
+    )
+    assert transcript.paragraphs == 3
+    # Whoever listens hears turn by turn, each with its own moment; the words
+    # are the model's own, its capital letter included.
+    assert heard[:2] == [
+        "(0:00) We wanted to say that some may have",
+        "(0:15) Inventory on both sides of the country.",
+    ]
+
+
+def test_the_pause_that_is_set_decides_whether_a_cut_turn_goes_on(tmp_path):
+    transcript = live.LiveTranscript(tmp_path / "t.txt")
+    assert transcript.pause == config.LIVE_PAUSE_MS / 1000
+
+    _spoken(transcript, 0.0, 15.4, "The first part goes on and on", cut=True)
+    _spoken(transcript, 16.6, 20.0, "Then this is another paragraph.", cut=True)
+    # Changed while it listens: 1.2 s of quiet is now inside a paragraph.
+    transcript.pause = 2.0
+    _spoken(transcript, 21.2, 25.0, "And this one belongs to it.")
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:00) The first part goes on and on\n\n"
+        "(0:16) Then this is another paragraph. And this one belongs to it."
+    )
+
+
+def test_the_other_side_does_not_go_on_in_a_cut_paragraph(tmp_path):
+    transcript = live.LiveTranscript(tmp_path / "t.txt")
+
+    _spoken(transcript, 0.0, 15.4, "They talk and talk and", config.LIVE_WHO_THEM, True)
+    _spoken(transcript, 15.7, 18.0, "Let me stop you there.", config.LIVE_WHO_ME)
+    _spoken(transcript, 18.3, 30.0, "and they talk on anyway.", config.LIVE_WHO_THEM)
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:00) Them: They talk and talk and\n\n"
+        "(0:15) Me: Let me stop you there.\n\n"
+        "(0:18) Them: and they talk on anyway."
+    )
+
+
+def test_a_long_paragraph_ends_where_a_sentence_does(tmp_path):
+    """Somebody who speaks without a pause: the paragraph ends at the first full
+    stop once it is LIVE_PARAGRAPH_SOFT_SECONDS long, inside a turn's text too."""
+    assert config.LIVE_PARAGRAPH_SOFT_SECONDS == 30.0
+    heard = []
+    transcript = live.LiveTranscript(tmp_path / "t.txt", heard.append)
+
+    _spoken(transcript, 0.0, 15.2, "one two three", cut=True)
+    _spoken(transcript, 15.5, 30.7, "four. Five six", cut=True)  # too young to end
+    # 31 s old now. This turn's text is 35 letters long and its second sentence
+    # begins at the 14th, so 13/35 of its 14 s in: 31.0 + 5.2 = 36.2.
+    _spoken(transcript, 31.0, 45.0, "seven eight. Nine ten eleven twelve", cut=True)
+    _spoken(transcript, 45.3, 60.0, "thirteen fourteen.", cut=True)
+    # 67.0 - 36.2 > 30, and the text so far ends a sentence: a new paragraph.
+    _spoken(transcript, 60.3, 66.8, "fifteen sixteen.", cut=True)
+    _spoken(transcript, 67.0, 80.0, "Seventeen eighteen nineteen", cut=True)
+
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:00) one two three four. Five six seven eight.\n\n"
+        "(0:36) Nine ten eleven twelve thirteen fourteen. fifteen sixteen.\n\n"
+        "(1:07) Seventeen eighteen nineteen"
+    )
+    assert transcript.paragraphs == 3
+    assert transcript.last == "(1:07) Seventeen eighteen nineteen"
+    assert heard[2:4] == ["(0:31) seven eight.", "(0:36) Nine ten eleven twelve"]
+
+
+def test_a_paragraph_without_full_stops_ends_at_its_longest(tmp_path):
+    assert config.LIVE_PARAGRAPH_MAX_SECONDS == 90.0
+    transcript = live.LiveTranscript(tmp_path / "t.txt")
+
+    for index in range(8):
+        began = index * 15.3
+        _spoken(transcript, began, began + 15.0, f"part {index} of it", cut=True)
+
+    # The turn that begins at 91.8 s is the first after the longest paragraph.
+    assert (tmp_path / "t.txt").read_text("utf-8") == (
+        "(0:00) part 0 of it part 1 of it part 2 of it part 3 of it part 4 of it "
+        "part 5 of it\n\n"
+        "(1:31) part 6 of it part 7 of it"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "second"),
+    [
+        ("It is done. Then we left", "Then we left"),
+        ("Is it done? Yes, it is.", "Yes, it is."),
+        ('He said "go." Then we went', "Then we went"),
+        ("Wait... Then it came", "Then it came"),
+        ("Dobro je. Šta dalje", "Šta dalje"),
+        ("Добро је. Шта даље", "Шта даље"),
+        ("Dr. Jones said yes. And we left", "And we left"),
+        ("It is in U.S. Dollars now. Good", "Good"),
+        # No second sentence: the mark is followed by a small letter, or by
+        # nothing, or belongs to an abbreviation.
+        ("is it done? yes", ""),
+        ("no full stop in here", ""),
+        ("It ends here.", ""),
+        ("Ask J. Smith about it", ""),
+    ],
+)
+def test_where_the_second_sentence_of_a_text_begins(text, second):
+    found = live.sentence_break(text)
+
+    assert (text[found:] if found else "") == second
+
+
+def test_whether_a_text_ends_where_a_sentence_does():
+    for whole in ("Done.", "Is it? ", 'He said "go."', "Wait…", "Stop!", "Крај."):
+        assert live.ends_sentence(whole), whole
+    for open_ in ("and then", "", "the price is", "in the U.S.", "ask Dr.", "one,"):
+        assert not live.ends_sentence(open_), open_
 
 
 def test_nothing_is_joined_across_a_note_or_onto_a_text_that_came_late(
@@ -1252,6 +1413,73 @@ def test_what_a_session_starts_with_is_settings_over_env_over_the_apps_own(
         assert chosen() == ((), "high", False, 0.0, False)
     db.set_preference(live.PREFERENCE_LANGUAGES, "mk, xx")
     assert live.chosen_settings().languages == ("de", "en")
+
+
+def test_the_names_come_from_env_only(monkeypatch):
+    db.init_db()
+    assert live.chosen_settings().keywords == ()
+
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan, Teams")
+    config.get_settings.cache_clear()
+    assert live.chosen_settings().keywords == ("Smart Scan", "Teams")
+
+    # What the page's field kept before it went is no longer read: names out
+    # of sight must not go on being sent (the owner, 2026-12-06 evening).
+    db.set_preference("live_keywords", "Contoso")
+    db.set_preference("live_keywords_shown", config.PREFERENCE_ON)
+    assert live.chosen_settings().keywords == ("Smart Scan", "Teams")
+    monkeypatch.delenv("LIVE_KEYWORDS")
+    config.get_settings.cache_clear()
+    assert live.chosen_settings().keywords == ()
+
+
+def test_the_small_window_has_mark_only_once_settings_gives_it():
+    """The owner, 2026-12-06: Mark in the small window is "unticked by default"."""
+    db.init_db()
+    assert not live.chosen_settings().window_mark
+    db.set_preference(live.PREFERENCE_WINDOW_MARK, live.WINDOW_ON)
+    assert live.chosen_settings().window_mark
+    db.set_preference(live.PREFERENCE_WINDOW_MARK, live.WINDOW_OFF)
+    assert not live.chosen_settings().window_mark
+    db.set_preference(live.PREFERENCE_WINDOW_MARK, "maybe")
+    assert not live.chosen_settings().window_mark
+    # Settings made without a word on Mark have none either.
+    made = live.ChosenSettings(
+        languages=(),
+        delay="low",
+        who=True,
+        quiet_stop_minutes=10.0,
+        window=True,
+        paragraph_pause=1.0,
+    )
+    assert not made.window_mark
+    # Nor a shortcut; and they are left out of screen captures.
+    assert (made.window_private, made.window_hotkey) == (True, "")
+
+
+def test_the_small_window_is_kept_out_of_captures_and_has_a_shortcut_until_told():
+    """The owner, 2026-12-07: a switch for what a screenshot does not catch, and
+    a shortcut that hides the window and shows it again."""
+    db.init_db()
+    chosen = live.chosen_settings()
+    assert chosen.window_private
+    assert config.LIVE_WINDOW_HOTKEY == "ctrl+shift+space"
+    assert chosen.window_hotkey == "Ctrl+Shift+Space"
+
+    db.set_preference(live.PREFERENCE_WINDOW_PRIVATE, live.WINDOW_OFF)
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, "alt + f9")
+    chosen = live.chosen_settings()
+    assert not chosen.window_private
+    assert chosen.window_hotkey == "Alt+F9"
+
+    # Anything but "off" keeps the window out of captures.
+    db.set_preference(live.PREFERENCE_WINDOW_PRIVATE, "perhaps")
+    assert live.chosen_settings().window_private
+    # Stored empty: no shortcut. Stored as what is none: the app's own.
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, "")
+    assert live.chosen_settings().window_hotkey == ""
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, "banana")
+    assert live.chosen_settings().window_hotkey == "Ctrl+Shift+Space"
 
 
 # --- a whole session ---------------------------------------------------------
@@ -2266,6 +2494,64 @@ def test_a_session_keeps_a_sentence_with_a_pause_in_it_in_one_paragraph(tmp_path
     assert live.read_status()["paragraph_pause"] == 2.0
 
 
+def test_a_session_keeps_speech_that_never_stops_in_one_paragraph(tmp_path):
+    """The first whole meeting, 2026-12-07: a paragraph every 15 s, three in four
+    ending inside a sentence, because nobody stops for a second in a meeting."""
+    socket = FakeSocket(
+        ["some suppliers may have", "Inventory on both sides.", "A new thought."]
+    )
+    fluent = speech(config.LIVE_SOFT_TURN_SECONDS + 1)
+    chunks = [fluent, quiet(0.3), tone(3.0), quiet(1.5), tone(2.0), quiet(1.5)]
+    ask = request(tmp_path)
+
+    result = live.run(
+        ask, chunks=steadily(iter(chunks), socket), connect=connector(socket)
+    )
+
+    # Three turns were sent for their text; the first ended by its length, so
+    # the second is in its paragraph, and the pause after that one ends it.
+    assert len(socket.of("input_audio_buffer.commit")) == 3
+    assert ask.transcript.read_text("utf-8") == (
+        "(0:00) some suppliers may have Inventory on both sides.\n\n"
+        "(0:20) A new thought.\n"
+    )
+    assert result.paragraphs == 2
+
+
+def test_a_session_tells_its_text_which_pause_ends_a_paragraph(tmp_path):
+    """A long turn, more than a second of quiet, and the speaker goes on: one
+    paragraph where the pause is two seconds, set at the start or while it
+    listens (with the pause of one second it would be two)."""
+    fluent = speech(config.LIVE_SOFT_TURN_SECONDS + 1)
+    talk = [fluent, quiet(1.2), tone(3.0), quiet(2.5)]
+    texts = ["it goes on and on and", "On it goes after a breath."]
+    whole = "(0:00) it goes on and on and On it goes after a breath.\n"
+
+    socket = FakeSocket(list(texts))
+    ask = request(tmp_path / "set", paragraph_pause=2.0)
+    live.run(ask, chunks=steadily(iter(talk), socket), connect=connector(socket))
+    assert ask.transcript.read_text("utf-8") == whole
+
+    def meeting():
+        yield quiet(0.3)
+        assert live.request_paragraph_pause(2.0)
+        yield quiet(0.2)
+        yield from talk
+
+    socket = FakeSocket(list(texts))
+    ask = request(tmp_path / "changed")
+    live.run(ask, chunks=steadily(meeting(), socket), connect=connector(socket))
+    assert ask.transcript.read_text("utf-8") == whole
+
+    # And with the pause of one second, the quiet ends the paragraph.
+    socket = FakeSocket(list(texts))
+    ask = request(tmp_path / "usual")
+    live.run(ask, chunks=steadily(iter(talk), socket), connect=connector(socket))
+    assert ask.transcript.read_text("utf-8") == (
+        "(0:00) it goes on and on and\n\n(0:17) On it goes after a breath.\n"
+    )
+
+
 def test_a_paused_session_hears_nothing_until_it_goes_on(tmp_path):
     seen = {}
     socket = FakeSocket(["Before the break.", "After the break."])
@@ -2433,6 +2719,203 @@ def test_pausing_from_outside_waits_until_the_session_says_so(tmp_path, monkeypa
     assert seen == {"paused": True, "status": True, "resumed": True}
 
 
+def test_the_pause_that_ends_a_paragraph_can_be_changed_while_it_listens(tmp_path):
+    seen = {}
+    # Three words and more each: a word or two would join the paragraph before.
+    socket = FakeSocket(
+        ["The first one said.", "The second one said.", "The third, with a pause."]
+    )
+
+    def meeting():
+        # A second and a half of quiet ends a paragraph while the pause is one.
+        yield from [quiet(0.5), tone(1.5), quiet(1.5), tone(1.5), quiet(1.5)]
+        seen["asked"] = live.request_paragraph_pause(2.0)
+        yield quiet(0.2)
+        seen["status"] = live.read_status()["paragraph_pause"]
+        # And no longer once it is two.
+        yield from [tone(1.5), quiet(1.5), tone(1.5), quiet(2.5)]
+
+    ask = request(tmp_path)
+    result = live.run(
+        ask, chunks=steadily(meeting(), socket), connect=connector(socket)
+    )
+
+    assert seen == {"asked": True, "status": 2.0}
+    assert ask.transcript.read_text("utf-8") == (
+        "(0:00) The first one said.\n\n"
+        "(0:03) The second one said.\n\n"
+        "(0:06) The third, with a pause.\n"
+    )
+    assert len(socket.of("input_audio_buffer.commit")) == 3
+    # What the session ended with, for whoever reads its result.
+    assert result.paragraph_pause == 2.0
+    assert live.read_status()["paragraph_pause"] == 2.0
+    state = config.get_settings().live_state_dir
+    assert not (state / config.LIVE_PARAGRAPH_FILENAME).exists()
+    assert not (state / config.LIVE_PARAGRAPH_TAKEN_FILENAME).exists()
+
+
+def test_a_pause_the_app_does_not_take_is_not_taken_by_a_session(tmp_path):
+    seen = []
+
+    def meeting():
+        yield quiet(0.2)
+        for asked in (60.0, 0.1):
+            live.request_paragraph_pause(asked)
+            yield quiet(0.2)
+            seen.append(live.read_status()["paragraph_pause"])
+        state = config.get_settings().live_state_dir
+        (state / config.LIVE_PARAGRAPH_FILENAME).write_text("soon", encoding="utf-8")
+        yield from [quiet(0.2)] * 6
+        seen.append(live.read_status()["paragraph_pause"])
+
+    live.run(request(tmp_path), chunks=meeting(), connect=connector(FakeSocket()))
+
+    assert seen == [1.0, 1.0, 1.0]
+    state = config.get_settings().live_state_dir
+    assert not (state / config.LIVE_PARAGRAPH_FILENAME).exists()
+
+
+def test_a_new_pause_left_behind_is_not_taken_by_the_next_session(tmp_path):
+    state = config.get_settings().live_state_dir
+    state.mkdir(parents=True, exist_ok=True)
+    (state / config.LIVE_PARAGRAPH_FILENAME).write_text("5", encoding="utf-8")
+
+    live.run(request(tmp_path), chunks=iter(TWO_TURNS), connect=connector(FakeSocket()))
+
+    assert live.read_status()["paragraph_pause"] == 1.0
+    assert not (state / config.LIVE_PARAGRAPH_FILENAME).exists()
+
+
+def test_nothing_is_asked_of_a_session_that_does_not_run():
+    assert live.request_paragraph_pause(2.0) is False
+    assert live.set_paragraph_pause(2.0) is None
+    state = config.get_settings().live_state_dir
+    assert not (state / config.LIVE_PARAGRAPH_FILENAME).exists()
+
+
+def test_changing_the_pause_from_outside_waits_until_the_session_says_so(tmp_path):
+    seen = {}
+
+    def room():
+        for count in range(10_000):
+            if count == 5:
+                threading.Thread(target=ask_from_outside).start()
+            if "status" in seen:
+                return
+            yield quiet(0.2)
+            time.sleep(0.005)
+
+    def ask_from_outside():
+        changed = live.set_paragraph_pause(2.5)
+        seen["changed"] = changed
+        seen["status"] = live.read_status()["paragraph_pause"]
+
+    result = live.run(request(tmp_path), chunks=room(), connect=connector(FakeSocket()))
+
+    assert seen == {"changed": True, "status": 2.5}
+    assert result.paragraph_pause == 2.5
+
+
+# --- how loud each side is ---------------------------------------------------
+
+
+def test_a_session_says_how_loud_each_side_was_since_its_last_status(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(live, "LIVE_STATUS_INTERVAL_SECONDS", 0.0)
+    seen = []
+
+    def meeting():
+        yield heard(them=tone(1.0, loud(3000)), me=quiet(1.0))
+        seen.append(live.read_status()["levels"])
+        # Only what came since the status before: the speakers are quiet now.
+        yield heard(them=quiet(1.0), me=tone(1.0, loud(3000)))
+        seen.append(live.read_status()["levels"])
+        # Sound of one device (no microphone): one level, the speakers'.
+        yield quiet(1.0)
+        seen.append(live.read_status()["levels"])
+
+    live.run(request(tmp_path), chunks=meeting(), connect=connector(FakeSocket()))
+
+    assert seen == [
+        {"speakers": -20.8, "microphone": None},
+        {"speakers": None, "microphone": -20.8},
+        {"speakers": None},
+    ]
+    # A session that is over listens to nothing.
+    assert live.read_status()["levels"] is None
+
+
+def test_the_loudest_moment_between_two_statuses_is_what_is_said(tmp_path):
+    """A word and then quiet within one second must still show."""
+    seen = []
+
+    def meeting():
+        # The first status follows the first piece of sound; the next would
+        # come a second later.
+        yield quiet(0.2)
+        seen.append(live.read_status()["levels"])
+        yield from [tone(0.2, loud(3000)), quiet(0.2), tone(0.2, loud(500))]
+        # A change that is asked for makes the session say its status at once.
+        live.request_paragraph_pause(2.0)
+        yield quiet(0.2)
+        seen.append(live.read_status()["levels"])
+
+    live.run(request(tmp_path), chunks=meeting(), connect=connector(FakeSocket()))
+
+    # Not the last piece of sound, which was quiet, nor the one before it.
+    assert seen == [{"speakers": None}, {"speakers": -20.8}]
+
+
+def test_a_paused_session_and_a_recording_say_so_in_their_levels(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "LIVE_STATUS_INTERVAL_SECONDS", 0.0)
+    seen = []
+
+    def meeting():
+        yield tone(0.2, loud(3000))
+        seen.append(live.read_status()["levels"])
+        live.request_pause()
+        yield tone(0.2, loud(3000))
+        seen.append(live.read_status()["levels"])
+        live.request_resume()
+        yield tone(0.2, loud(3000))
+        seen.append(live.read_status()["levels"])
+
+    ask = request(tmp_path, source=config.LIVE_SOURCE_FILE)
+    live.run(ask, chunks=meeting(), connect=connector(FakeSocket()))
+
+    # Nothing is heard while it is paused, and nothing is shown.
+    assert seen == [{"recording": -20.8}, None, {"recording": -20.8}]
+
+
+def test_a_piece_of_sound_is_as_loud_as_its_loudest_tenth_of_a_second():
+    piece = tone(0.2, loud(500)) + tone(0.1, loud(3000)) + quiet(0.25)
+
+    (peak,) = live._loudest(piece)
+    assert 2990 <= peak <= 3000
+    # Device by device, in the order they were opened.
+    silent, spoken = live._loudest(heard(them=quiet(0.3), me=piece))
+    assert (silent, spoken) == (0, peak)
+    # No sound, and a piece that ends in the middle of a sample, are no fault.
+    assert live._loudest(b"") == [0]
+    assert live._loudest(tone(0.1, loud(3000)) + b"\x01\x02\x03")[0] >= 2990
+
+
+def test_a_level_fills_its_bar_between_the_floor_and_full():
+    floor, full = config.LIVE_LEVEL_FLOOR_DBFS, config.LIVE_LEVEL_FULL_DBFS
+    assert live.level_share(None) == 0.0
+    assert live.level_share(floor - 5) == 0.0
+    assert live.level_share(full + 5) == 1.0
+    assert live.level_share((floor + full) / 2) == 0.5
+    # What counts as speech for a paragraph counts as speech on the bar.
+    edge = live._dbfs(config.LIVE_SILENCE_RMS)
+    assert live.level_loud(edge)
+    assert not live.level_loud(edge - 0.1)
+    assert not live.level_loud(None)
+    assert 0.0 < live.level_share(edge) < 0.5
+
+
 def test_the_last_sessions_status_follows_a_transcript_that_was_moved(tmp_path):
     ask = request(tmp_path)
     live.run(ask, chunks=iter(TWO_TURNS), connect=connector(FakeSocket()))
@@ -2570,31 +3053,126 @@ def test_the_devices_are_named_in_what_a_check_says(monkeypatch):
     )
 
 
-def test_the_page_runs_the_check_as_a_command_of_its_own(monkeypatch):
-    ran = []
+def test_a_check_says_how_loud_each_side_is_while_it_listens():
+    said = []
+    sound = [
+        heard(them=tone(1.0, loud(3000)), me=quiet(1.0)),
+        heard(them=quiet(1.0), me=tone(1.0, loud(3000))),
+    ]
 
-    class Done:
-        stdout = b'{"status": "checked", "seconds": 5.0}'
+    live.check_sound(seconds=2, chunks=iter(sound), on_progress=said.append)
 
-    def run(command, **options):
-        ran.append(command)
-        return Done()
+    assert said == [
+        {"left": 1.0, "levels": {"speakers": -20.8, "microphone": None}},
+        {"left": 0.0, "levels": {"speakers": None, "microphone": -20.8}},
+    ]
 
-    monkeypatch.setattr(live.subprocess, "run", run)
 
-    assert live.check_process() == {"status": "checked", "seconds": 5.0}
-    assert live.check_process(microphone=False)["status"] == "checked"
-    assert [command[2:] for command in ran] == [
+def test_a_check_of_the_speakers_alone_has_one_level():
+    said = []
+
+    live.check_sound(
+        seconds=1, microphone=False, chunks=iter([tone(1.0)]), on_progress=said.append
+    )
+
+    assert [list(piece["levels"]) for piece in said] == [["speakers"]]
+
+
+class FakeCheck:
+    """Stands in for the process of a sound check the page started."""
+
+    def __init__(self) -> None:
+        self.code: int | None = None
+        self.killed = False
+
+    def poll(self) -> int | None:
+        return self.code
+
+    def kill(self) -> None:
+        self.killed = True
+        self.code = 1
+
+
+@pytest.fixture
+def check(monkeypatch) -> dict:
+    """The sound checks ``start_check`` starts: their commands and the last process."""
+    world = {"ran": [], "process": None}
+
+    def popen(command, **options):
+        world["ran"].append(command)
+        world["process"] = FakeCheck()
+        return world["process"]
+
+    monkeypatch.setattr(live.subprocess, "Popen", popen)
+    monkeypatch.setattr(live, "_check", {})
+    return world
+
+
+def test_the_page_starts_the_check_and_reads_how_it_stands(check):
+    # The answer of the check before must not be taken for this one's.
+    live.write_check({"status": "checked", "seconds": 5.0}, sure=True)
+
+    assert live.start_check() is None
+    assert live.read_check() is None
+    assert live.check_answer() is None
+
+    live.write_check({"left": 3.2, "levels": {"speakers": -30.0}})
+    assert live.check_answer() is None
+    assert live.read_check() == {"left": 3.2, "levels": {"speakers": -30.0}}
+
+    live.write_check({"status": "checked", "seconds": 5.0}, sure=True)
+    assert live.check_answer() == {"status": "checked", "seconds": 5.0}
+
+    assert live.start_check(microphone=False) is None
+    assert [command[2:] for command in check["ran"]] == [
         ["live", "--check"],
         ["live", "--check", "--no-microphone"],
     ]
 
-    # No answer (the command fell over, or wrote something else): said so.
-    Done.stdout = b"Traceback (most recent call last):"
-    assert live.check_process()["status"] == live.STATE_FAILED
 
-    def never(command, **options):
-        raise live.subprocess.TimeoutExpired(command, options["timeout"])
+def test_a_check_that_ends_without_an_answer_is_said_to_have_failed(check):
+    live.start_check()
+    check["process"].code = 1
 
-    monkeypatch.setattr(live.subprocess, "run", never)
-    assert "gave no answer" in live.check_process()["message"]
+    answer = live.check_answer()
+
+    assert answer["status"] == live.STATE_FAILED
+    assert "gave no answer" in answer["message"]
+
+
+def test_an_answer_written_as_the_check_ends_is_still_taken(check, monkeypatch):
+    """The command writes its answer and ends: a look between the two must not fail."""
+    live.start_check()
+    reads = []
+
+    def read():
+        reads.append(1)
+        if len(reads) == 1:
+            # Not there at the first look; the command has ended by the second.
+            check["process"].code = 0
+            return None
+        return {"status": "checked", "seconds": 5.0}
+
+    monkeypatch.setattr(live, "read_check", read)
+
+    assert live.check_answer() == {"status": "checked", "seconds": 5.0}
+
+
+def test_a_check_that_takes_too_long_is_ended(check, monkeypatch):
+    live.start_check()
+    assert live.check_answer() is None
+    monkeypatch.setattr(live, "LIVE_CHECK_START_SECONDS", -config.LIVE_CHECK_SECONDS)
+
+    answer = live.check_answer()
+
+    assert check["process"].killed
+    assert answer["status"] == live.STATE_FAILED
+
+
+def test_a_check_that_cannot_be_started_says_so(check, monkeypatch):
+    def popen(command, **options):
+        raise OSError("no such file")
+
+    monkeypatch.setattr(live.subprocess, "Popen", popen)
+
+    assert "could not be started" in live.start_check()

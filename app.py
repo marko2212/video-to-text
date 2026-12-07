@@ -39,6 +39,7 @@ import audio
 import checkpoints
 import db
 import frames
+import hotkey
 import live
 import recordings
 import runs
@@ -65,6 +66,7 @@ from config import (
     FRAME_MAX_INTERVAL_SECONDS,
     FRAME_MIN_INTERVAL_SECONDS,
     JOB_WATCHDOG_SECONDS,
+    LIVE_CHECK_REFRESH_SECONDS,
     LIVE_CHECK_SECONDS,
     LIVE_DELAYS,
     LIVE_LANGUAGES,
@@ -74,6 +76,7 @@ from config import (
     LIVE_PARAGRAPH_PAUSE_MAX,
     LIVE_PARAGRAPH_PAUSE_MIN,
     LIVE_PARAGRAPH_PAUSE_STEP,
+    LIVE_PARAGRAPH_SOFT_SECONDS,
     LIVE_PRICE_PER_MINUTE,
     LOCAL_BATCH_SIZE,
     LOCAL_MODEL_SIZES_MB,
@@ -159,10 +162,12 @@ _SESSION_KEYS = (
 )
 # The Live tab's widgets whose values are kept while they are not drawn (the
 # start form while a session runs, and through the reruns of Start and Stop).
+# The microphone's box and the pause are in the Settings box, which is drawn
+# in every run; they are kept here too, as before, should a run stop short.
 _LIVE_WIDGET_KEYS = (
-    "live_keywords",
     "live_microphone",
     "live_answer_model",
+    "live_pause_box",
 )
 
 ProgressCallback = Callable[[dict[str, Any]], None]
@@ -258,6 +263,8 @@ def render_settings_tab(disabled: bool) -> Any:
     2026-12-06): the sidebar had grown crowded, half of it was folded away,
     and it took a fifth of the page from every other tab. Here everything
     stands in the open, in two columns. A change is saved as it is made.
+    What holds for the whole app is here; the live transcript's settings
+    are in the Live tab's own Settings box (since the evening of that day).
 
     Args:
         disabled: True while a job runs, so a change cannot stop it.
@@ -277,13 +284,9 @@ def render_settings_tab(disabled: bool) -> Any:
             render_key_setting(disabled)
         with st.container(border=True):
             render_title_settings(disabled)
+    with right:
         with st.container(border=True):
             render_script_settings(disabled)
-    with right:
-        if _local_files_allowed():
-            # Offered where the Live tab is.
-            with st.container(border=True):
-                render_live_settings(disabled)
         return st.container(border=True)
 
 
@@ -407,7 +410,7 @@ _PREFERENCES: dict[str, tuple[list[str] | None, str]] = {
     "title_model": (TITLE_MODELS, DEFAULT_TITLE_MODEL),
     "source": (list(SOURCES), SOURCE_UPLOAD),
     "recordings_folder": (None, ""),
-    # What every live transcript starts with (the Settings tab).
+    # What every live transcript starts with (the Live tab's Settings box).
     # Until one is chosen there it is what `.env` says (the caller gives that
     # as the default). The command line reads the same three
     # (`live.chosen_settings`).
@@ -622,28 +625,74 @@ def _save_live_window() -> None:
     db.set_preference(live.PREFERENCE_WINDOW, value)
 
 
+def _save_live_window_mark() -> None:
+    """Store whether the small window has a Mark button (a widget callback)."""
+    box = st.session_state.live_window_mark_box
+    db.set_preference(
+        live.PREFERENCE_WINDOW_MARK, live.WINDOW_ON if box else live.WINDOW_OFF
+    )
+
+
+def _save_live_window_private() -> None:
+    """Store whether the small window is left out of captures (a widget callback).
+
+    A window that is already on the screen takes it at its next look.
+    """
+    box = st.session_state.live_window_private_box
+    db.set_preference(
+        live.PREFERENCE_WINDOW_PRIVATE, live.WINDOW_ON if box else live.WINDOW_OFF
+    )
+
+
+def _save_live_window_hotkey() -> None:
+    """Store the shortcut that hides and shows the small window (a widget callback).
+
+    Emptied, there is none. What is no shortcut is not stored: the field
+    keeps what was typed and the box says what is wrong with it.
+    """
+    typed = st.session_state.live_window_hotkey_box.strip()
+    read = hotkey.parse(typed)
+    if typed and read is None:
+        return
+    tidy = read.text if read else ""
+    st.session_state.live_window_hotkey_box = tidy
+    db.set_preference(live.PREFERENCE_WINDOW_HOTKEY, tidy)
+
+
 def _save_live_paragraph_pause() -> None:
-    """Store the pause that ends a live transcript's paragraph (a widget callback)."""
+    """Store the pause that ends a live transcript's paragraph (a widget callback).
+
+    A session that is running takes it too, from its next look on: this is
+    the one setting that is tuned while one listens (sentences that come out
+    as paragraphs of their own are seen only then).
+    """
     seconds = st.session_state.live_pause_box
     db.set_preference(live.PREFERENCE_PARAGRAPH_PAUSE, f"{seconds:g}")
+    live.request_paragraph_pause(seconds)
 
 
 def render_live_settings(disabled: bool) -> None:
     """Offer what every live transcript starts with; kept across sessions.
 
-    In Settings, not on the Live tab: they are the same from meeting to
-    meeting, so they are set here once (the owner's languages are Serbian,
-    English and Macedonian; the app itself names none). A session started
-    from the command line takes them too. All of them stand in the open:
-    the tab has the room the sidebar did not have.
+    In the Live tab's own Settings box, closed until it is opened (the owner,
+    2026-12-06 evening: "a folding box called Settings on the Live tab, where
+    I set everything and close it"); the Settings tab keeps what holds for
+    the whole app. Each setting has one place: this box, the pause that ends
+    a paragraph and the microphone included (the owner, later that evening:
+    "move this up into the settings"). The box is drawn whether a session
+    runs or not, so the pause is changed here while one listens too. A
+    session started from the command line takes them as well, but the
+    microphone, which holds for this page's sessions only. There is no field
+    for names and terms (the owner: "hide it completely, I do not need it");
+    ``LIVE_KEYWORDS`` and ``--keyword`` still give some.
 
     Args:
         disabled: True while a job runs, so a change cannot stop it.
     """
     languages, _, who = _live_settings()
     chosen = live.chosen_settings()
-    st.markdown("**:material/graphic_eq: Live transcript**")
-    st.text_input(
+    first, second = st.columns(2)
+    first.text_input(
         "Languages of the meetings",
         key=live.PREFERENCE_LANGUAGES,
         placeholder="any language",
@@ -657,6 +706,22 @@ def render_live_settings(disabled: bool) -> None:
             f"{', '.join(LIVE_LANGUAGES)}."
         ),
     )
+    second.selectbox(
+        "The model's delay",
+        options=list(LIVE_DELAYS),
+        key=live.PREFERENCE_DELAY,
+        on_change=_save_preference,
+        args=(live.PREFERENCE_DELAY,),
+        disabled=disabled,
+        help=(
+            "How long the model waits for more of the sentence before it "
+            "writes a word: with a longer delay the words come later and, "
+            "by OpenAI's description, fewer of them are wrong. Where a "
+            "paragraph ends does not depend on it (that is the pause in "
+            "the speech), nor does the price. `low` is the only level the "
+            "app has been tried with so far."
+        ),
+    )
     unknown = _language_codes(languages)[1]
     if unknown:
         st.error(
@@ -668,26 +733,13 @@ def render_live_settings(disabled: bool) -> None:
         "live_quiet_box", min(chosen.quiet_stop_minutes, LIVE_MAX_MINUTES)
     )
     st.session_state.setdefault("live_window_box", chosen.window)
-    st.session_state.setdefault("live_pause_box", chosen.paragraph_pause)
+    st.session_state.setdefault("live_window_mark_box", chosen.window_mark)
+    st.session_state.setdefault("live_window_private_box", chosen.window_private)
+    st.session_state.setdefault("live_window_hotkey_box", chosen.window_hotkey)
+    st.session_state.setdefault("live_microphone", True)
     first, second = st.columns(2)
-    first.number_input(
-        "A paragraph ends after a pause of (seconds)",
-        min_value=LIVE_PARAGRAPH_PAUSE_MIN,
-        max_value=LIVE_PARAGRAPH_PAUSE_MAX,
-        step=LIVE_PARAGRAPH_PAUSE_STEP,
-        format="%g",
-        key="live_pause_box",
-        on_change=_save_live_paragraph_pause,
-        disabled=disabled,
-        help=(
-            "How long nobody has to speak for a paragraph to end. Raise it "
-            "when sentences are cut into paragraphs of their own (a speaker "
-            "who stops to think); lower it for short, quick exchanges. The "
-            "words still appear as they are said: a longer pause only delays "
-            "the moment a paragraph is final. A paragraph also ends where the "
-            "other side takes over, and once it is 15 to 30 seconds long."
-        ),
-    )
+    with first:
+        _live_pause_input(disabled)
     second.number_input(
         "Stop after this many quiet minutes",
         min_value=0.0,
@@ -708,20 +760,14 @@ def render_live_settings(disabled: bool) -> None:
             "hours whatever happens."
         ),
     )
-    st.selectbox(
-        "The model's delay",
-        options=list(LIVE_DELAYS),
-        key=live.PREFERENCE_DELAY,
-        on_change=_save_preference,
-        args=(live.PREFERENCE_DELAY,),
+    st.checkbox(
+        "Also listen to the microphone (your own voice)",
+        key="live_microphone",
         disabled=disabled,
         help=(
-            "How long the model waits for more of the sentence before it "
-            "writes a word: with a longer delay the words come later and, "
-            "by OpenAI's description, fewer of them are wrong. Where a "
-            "paragraph ends does not depend on it (that is the pause in "
-            "the speech), nor does the price. `low` is the only level the "
-            "app has been tried with so far."
+            "Without it only what the speakers play is heard, and who speaks "
+            "is not marked. Holds for the sessions started on this page until "
+            "it is opened anew; `live --no-microphone` on the command line."
         ),
     )
     st.checkbox(
@@ -735,7 +781,8 @@ def render_live_settings(disabled: bool) -> None:
             "speakers were, and with **Both:** when the two could not be "
             "told apart. A paragraph also ends where the other side takes "
             "over. No extra model and no extra cost; it needs the "
-            "microphone, and it has not been tried on a real call yet."
+            "microphone. Everybody on the other side of a call is **Them**: "
+            "their voices come out of the same speakers."
         ),
     )
     st.checkbox(
@@ -745,17 +792,75 @@ def render_live_settings(disabled: bool) -> None:
         disabled=disabled,
         help=(
             "A small window on top of the others for as long as a session "
-            "runs, whoever started it: how long it has listened, the "
-            "newest words, **Stop**, **Pause**, a **Mark** for this moment "
-            "and **Copy all**. Windows leaves it out of screen sharing. "
-            "Drag it wherever it is not in the way, or close it with ✕ "
-            "(the session goes on). When a session ends by itself or "
-            "fails, the window stays and says why."
+            "runs, whoever started it: how long it has listened, how loud "
+            "the two sides are, the newest words, **Stop**, **Pause**, a "
+            "**Mark** for this moment (when it is switched on below), "
+            "**Copy all**, and **Show all**, which opens the whole "
+            "transcript in it: who said what and when, to read back with "
+            "the mouse wheel, select and copy (**Copy all** says **Copy "
+            "part** while something is selected). Drag it wherever it is "
+            "not in the way; ✕ or the shortcut below hides it (the session "
+            "goes on). When a session ends by itself or fails, the window "
+            "stays and says why."
         ),
     )
+    st.checkbox(
+        "Mark button in the small window",
+        key="live_window_mark_box",
+        on_change=_save_live_window_mark,
+        disabled=disabled,
+        help=(
+            "**Mark** writes a 📌 line with the time into the transcript, a "
+            "moment to come back to. Off unless you switch it on: the window "
+            "then has **Pause**, **Copy all** and **Show all**; `live --mark` "
+            "marks either way."
+        ),
+    )
+    st.checkbox(
+        "Keep the small window out of screenshots and screen sharing",
+        key="live_window_private_box",
+        on_change=_save_live_window_private,
+        disabled=disabled,
+        help=(
+            "Windows leaves the window out of screenshots, recordings and "
+            "screen sharing, so the words of the meeting are not shown to the "
+            "others when you share your screen. Switch it off to take a "
+            "picture of the window: one that is already there follows within "
+            "a second. Needs Windows 10 (version 2004) or later."
+        ),
+    )
+    first, _ = st.columns(2)
+    first.text_input(
+        "Shortcut that hides and shows the small window",
+        key="live_window_hotkey_box",
+        placeholder="none",
+        on_change=_save_live_window_hotkey,
+        disabled=disabled,
+        help=(
+            "Works from any program while a session's window is there: "
+            "pressed once the window is gone, pressed again it is back. Keys "
+            "joined by `+`, for example `ctrl+shift+space`, `alt+f9` or "
+            "`ctrl+\\`: **ctrl**, **alt**, **shift** and **win** with a "
+            "letter, a digit, **F1** to **F24**, **space** or `\\`. On a "
+            "keyboard with AltGr leave out **ctrl+alt** with a letter. Left "
+            "empty there is no shortcut, and ✕ closes the window instead of "
+            "hiding it. Holds from the next session on; when another program "
+            "has the same keys, the window goes without."
+        ),
+    )
+    typed = st.session_state.live_window_hotkey_box.strip()
+    if typed and hotkey.parse(typed) is None:
+        st.error(
+            f"Not a shortcut the app takes: {typed}. It was not saved. Write "
+            "it like `ctrl+shift+space` or `alt+f9`."
+        )
     st.caption(
-        "A session that is running keeps what it started with: a change here "
-        "holds from the next Start."
+        "Kept from one session to the next, and taken by `live` on the command "
+        "line too. A session that is running keeps what it started with, "
+        "except the pause that ends a paragraph, which it takes from its next "
+        "pause on, and whether its window is left out of screenshots, which "
+        "it takes within a second; anything else changed here holds from the "
+        "next Start."
     )
 
 
@@ -3258,13 +3363,176 @@ def _live_choices(codes: list[str], pause: float | None, delay: str, who: str) -
     return " · ".join(parts)
 
 
+# The bars that show how loud each side is, while a session listens and while
+# the sound is tested. A component, because a bar that Streamlit draws anew at
+# every look jumps: this one keeps its bars and only moves them, so they glide.
+_LEVEL_NAMES = {
+    live.SIDE_SPEAKERS: "Speakers",
+    live.SIDE_MICROPHONE: "Microphone",
+    live.SIDE_RECORDING: "Recording",
+}
+_LEVELS_HTML = """
+<div class="meter" role="group" aria-label="How loud each side is"></div>
+"""
+_LEVELS_CSS = """
+.meter {
+  display: grid;
+  grid-template-columns: max-content minmax(4rem, 1fr) max-content;
+  gap: 0.3rem 0.6rem;
+  align-items: center;
+  max-width: 30rem;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--st-text-color);
+}
+.track {
+  height: 0.5rem;
+  border-radius: 0.25rem;
+  background: var(--st-secondary-background-color, rgba(128, 128, 128, 0.2));
+  overflow: hidden;
+}
+.fill {
+  height: 100%;
+  width: 0;
+  border-radius: 0.25rem;
+  background: rgba(128, 128, 128, 0.6);
+  transition: width 0.25s linear, background-color 0.25s linear;
+}
+.fill.loud {
+  background: #2e9e5b;
+}
+.state {
+  min-width: 3rem;
+  opacity: 0.7;
+}
+.note {
+  grid-column: 1 / -1;
+  opacity: 0.8;
+}
+"""
+_LEVELS_JS = """
+export default function (component) {
+  const { data, parentElement } = component;
+  const meter = parentElement.querySelector(".meter");
+  const bars = (data && data.bars) || [];
+  const names = bars.map((bar) => bar.name).join("|");
+  // Built once, then only moved: a bar that is made anew cannot glide.
+  if (meter.dataset.names !== names) {
+    meter.dataset.names = names;
+    meter.replaceChildren();
+    for (const bar of bars) {
+      const name = document.createElement("span");
+      name.textContent = bar.name;
+      const track = document.createElement("div");
+      track.className = "track";
+      const fill = document.createElement("div");
+      fill.className = "fill";
+      track.appendChild(fill);
+      const state = document.createElement("span");
+      state.className = "state";
+      meter.append(name, track, state);
+    }
+    const note = document.createElement("div");
+    note.className = "note";
+    meter.appendChild(note);
+  }
+  const fills = meter.querySelectorAll(".fill");
+  const states = meter.querySelectorAll(".state");
+  bars.forEach((bar, index) => {
+    fills[index].style.width = Math.round(bar.share * 100) + "%";
+    fills[index].classList.toggle("loud", Boolean(bar.loud));
+    states[index].textContent = bar.loud ? "sound" : "quiet";
+  });
+  const note = meter.querySelector(".note");
+  note.textContent = (data && data.note) || "";
+  note.hidden = !note.textContent;
+}
+"""
+
+
+def _level_bars(levels: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Turn the levels a session or a sound check reports into bars to draw.
+
+    Args:
+        levels: Decibels below full scale by device (see ``live._levels``).
+
+    Returns:
+        One bar a device that was listened to: its ``name``, how much of it
+        is filled (``share``, 0 to 1) and whether that counts as speech
+        (``loud``).
+    """
+    levels = levels or {}
+    return [
+        {
+            "name": name,
+            "share": round(live.level_share(levels[side]), 2),
+            "loud": live.level_loud(levels[side]),
+        }
+        for side, name in _LEVEL_NAMES.items()
+        if side in levels
+    ]
+
+
+def _level_meter(levels: dict[str, Any] | None, key: str, note: str = "") -> None:
+    """Draw how loud each side is, with a line under the bars if one is given.
+
+    Args:
+        levels: Decibels below full scale by device (see ``live._levels``).
+        key: The component's key (the page draws one in two places).
+        note: What to say under the bars.
+    """
+    # Registered at each draw, as the "Copy all" button is (see there).
+    meter = st.components.v2.component(
+        "live_levels", html=_LEVELS_HTML, css=_LEVELS_CSS, js=_LEVELS_JS
+    )
+    meter(data={"bars": _level_bars(levels), "note": note}, key=key)
+
+
+def _live_pause_input(disabled: bool) -> None:
+    """Offer the pause that ends a paragraph; kept, and taken by a running session.
+
+    In the Live tab's Settings box, which is drawn whether a session runs or
+    not: it is what is tuned from one session to the next, and while one
+    listens.
+
+    Args:
+        disabled: Lock the field (a transcription is running on this page).
+    """
+    if "live_pause_box" not in st.session_state:
+        st.session_state.live_pause_box = live.chosen_settings().paragraph_pause
+    st.number_input(
+        "A paragraph ends after a pause of (seconds)",
+        min_value=LIVE_PARAGRAPH_PAUSE_MIN,
+        max_value=LIVE_PARAGRAPH_PAUSE_MAX,
+        step=LIVE_PARAGRAPH_PAUSE_STEP,
+        format="%g",
+        key="live_pause_box",
+        on_change=_save_live_paragraph_pause,
+        disabled=disabled,
+        help=(
+            "How long nobody has to speak for a paragraph to end. Raise it "
+            "when sentences are cut into paragraphs of their own (a speaker "
+            "who stops to think, dictating); lower it for short, quick "
+            "exchanges. The words still appear as they are said: a longer "
+            "pause only delays the moment a paragraph is final. A paragraph "
+            "also ends where the other side takes over. Somebody who speaks "
+            "on without such a pause gets a new paragraph at the end of a "
+            f"sentence once one is {LIVE_PARAGRAPH_SOFT_SECONDS:g} seconds "
+            "long. It can be changed while a session runs, and holds from "
+            "the next pause on."
+        ),
+    )
+
+
 @st.fragment(run_every=LIVE_PAGE_REFRESH_SECONDS)
 def _live_running_view(disabled: bool = False) -> None:
     """Draw the session that is running, with its buttons; redraws itself meanwhile.
 
     The buttons are in here, in one row: Pause can also be pressed in the
     small window or by a command, and a button drawn outside would go on
-    saying "Pause" over a session that is paused.
+    saying "Pause" over a session that is paused. There is no Mark here: it
+    is in the small window, which is what is in sight during a call (the
+    owner, 2026-12-06).
 
     Args:
         disabled: Lock the buttons (a transcription is running on this page).
@@ -3305,33 +3573,34 @@ def _live_running_view(disabled: bool = False) -> None:
                     "the talk that is not to be written down. The session goes "
                     "on running and keeping time, and the transcript says "
                     "where it was paused. A pause counts as quiet: after the "
-                    "quiet minutes set in Settings the session ends by itself."
+                    "quiet minutes set under Settings the session ends by itself."
                 ),
             )
-        st.button(
-            "Mark",
-            icon=":material/push_pin:",
-            key="live_mark",
-            on_click=live.request_mark,
-            disabled=disabled,
-            help=(
-                "Puts a line into the transcript at this moment "
-                "(`📌 (12:34) Marked.`), so that it is found again afterwards."
-            ),
-        )
     if stop:
         with st.spinner("Finishing the last words…"):
             st.session_state.live_still_finishing = not live.stop_and_wait()
         st.rerun()
+    # The pause that ends a paragraph is changed in the Settings box above,
+    # which stands over a running session too (since the evening of
+    # 2026-12-06; it stood beside these lines before).
+    said = st.container()
     if status.get("state") == live.STATE_STARTING:
-        st.caption(":material/graphic_eq: Connecting to OpenAI…")
+        said.caption(":material/graphic_eq: Connecting to OpenAI…")
     else:
         doing = (
             ":material/pause_circle: Paused · started"
             if paused
             else ":material/graphic_eq: Listening since"
         )
-        st.caption(f"{doing} {status.get('started_at', '…')} · {_live_summary(status)}")
+        said.caption(
+            f"{doing} {status.get('started_at', '…')} · {_live_summary(status)}"
+        )
+        if not paused and status.get("levels") is not None:
+            # Whether both sides arrive, at a look: a session that listens to
+            # the wrong device otherwise shows only as a transcript that
+            # stays empty.
+            with said:
+                _level_meter(status["levels"], key="live_levels")
         marked = (
             "who speaks is marked" if status.get("who") else "who speaks is not marked"
         )
@@ -3341,9 +3610,10 @@ def _live_running_view(disabled: bool = False) -> None:
             status.get("delay") or "?",
             marked,
         )
-        st.caption(
-            f"{started_with}. This session keeps what it started with; a "
-            "change on the Settings tab holds from the next Start."
+        said.caption(
+            f"{started_with}. The pause can be changed under **Settings** above "
+            "while it listens; the rest is what the session started with, and "
+            "a change there holds from the next Start."
         )
     if paused:
         st.warning(
@@ -3423,7 +3693,7 @@ def _render_live_check(heard: dict[str, Any], microphone: bool) -> None:
     """Say what a test of the sound found: each device, and what to do about it.
 
     Args:
-        heard: The answer of :func:`live.check_process`.
+        heard: The answer of :func:`live.check_answer`.
         microphone: The microphone was to be listened to as well.
     """
     if heard.get("status") != "checked":
@@ -3453,49 +3723,59 @@ def _render_live_check(heard: dict[str, Any], microphone: bool) -> None:
     st.caption(" · ".join(levels))
 
 
+def _live_check_view() -> None:
+    """Show the sound test while it listens: the two levels, and the seconds left.
+
+    Drawn as a part that redraws itself every
+    :data:`config.LIVE_CHECK_REFRESH_SECONDS`, so that the bars move with the
+    voice and the seconds count down (one answer after five silent seconds
+    read as "the test does not work"; the owner, 2026-12-06). Once the check
+    has its answer the tab is drawn anew, with the answer in the bars' place.
+    """
+    microphone = st.session_state.get("live_checking")
+    if microphone is None:
+        return
+    answer = live.check_answer()
+    if answer:
+        st.session_state.live_sound = (answer, microphone)
+        st.session_state.live_checking = None
+        st.rerun()
+    progress = live.read_check() or {}
+    left = progress.get("left")
+    # Before the first sound has come the check is still opening the devices
+    # (about two seconds): what is said then is not heard, so it is not asked
+    # for yet.
+    note = "Opening the speakers and the microphone…"
+    if left is not None:
+        note = f"Listening: play something, and say something… {ceil(left)} s"
+    _level_meter(progress.get("levels"), key="live_check_levels", note=note)
+
+
 def _render_live_start(disabled: bool) -> None:
     """Draw the options of a new live session, its Start button and the sound test."""
-    settings = get_settings()
     key = resolve_openai_key()
     with st.container(border=True):
+        # One short line (the owner, 2026-12-06 evening: the three sentences
+        # before were "too much").
         st.markdown(
-            "Writes out what is said **while it is said**: what this computer's "
-            "speakers play (a call in any app) and what its microphone hears. "
-            "Select the text or copy it whole at any moment."
+            "Writes down a call as it happens, from the speakers and the microphone."
         )
-        # What is the same from meeting to meeting is on the Settings tab
-        # (the languages, the pause that ends a paragraph, the model's
-        # delay, who speaks); here is what belongs to one meeting. Their
-        # first values go through the
-        # session state, not `value=`: these keys are also kept alive by
-        # assignment (render_live_tab), and a widget given both draws a
-        # warning about it.
+        # Everything a session starts with is in the Settings box above, the
+        # pause and the microphone included; drawn before this form in the
+        # same run, so what it holds now is what Start takes.
         languages, delay, who = _live_settings()
         codes, unknown = _language_codes(languages)
-        st.session_state.setdefault("live_keywords", settings.live_keywords)
-        st.session_state.setdefault("live_microphone", True)
-        left, right = st.columns(2, vertical_alignment="bottom")
-        keywords = left.text_input(
-            "Names and terms to recognise",
-            key="live_keywords",
-            placeholder="Smart Scan, Teams",
-            help="Separated by commas: people, products, client names.",
-            disabled=disabled,
-        )
-        microphone = right.checkbox(
-            "Also listen to the microphone (your own voice)",
-            key="live_microphone",
-            disabled=disabled,
-        )
+        chosen = live.chosen_settings()
+        microphone = bool(st.session_state.get("live_microphone", True))
+        pause = st.session_state.get("live_pause_box", chosen.paragraph_pause)
         if who and microphone:
             marked = "who speaks is marked (Me / Them)"
         elif who:
             marked = "who speaks is not marked without the microphone"
         else:
             marked = "who speaks is not marked"
-        chosen = live.chosen_settings()
-        choices = _live_choices(codes, chosen.paragraph_pause, delay, marked)
-        st.caption(f"{choices}. To change these, open the **Settings** tab.")
+        choices = _live_choices(codes, pause, delay, marked)
+        st.caption(f"{choices}. To change these, open **Settings** above.")
         ends = (
             f"It stops by itself after {chosen.quiet_stop_minutes:g} minutes "
             "without speech"
@@ -3513,32 +3793,42 @@ def _render_live_start(disabled: bool) -> None:
                 "The live transcript needs an OpenAI API key: add it on the "
                 "Settings tab, or set `OPENAI_API_KEY` in a `.env` file."
             )
+        # A test that is listening: neither button until it has its answer.
+        checking = st.session_state.get("live_checking") is not None
         with st.container(horizontal=True):
             started = st.button(
                 "Start",
                 type="primary",
                 icon=":material/graphic_eq:",
                 key="live_start",
-                disabled=disabled or not key,
+                disabled=disabled or not key or checking,
             )
             tested = st.button(
                 "Test the sound",
                 icon=":material/volume_up:",
                 key="live_check",
-                disabled=disabled,
+                disabled=disabled or checking,
                 help=(
                     f"Listens for {LIVE_CHECK_SECONDS:g} seconds and says whether "
                     "the speakers' sound and the microphone arrive: let the call "
-                    "or a video play and say something meanwhile. Nothing is "
-                    "sent anywhere, and it needs no key."
+                    "or a video play and say something meanwhile, and watch the "
+                    "two bars. Nothing is sent anywhere, and it needs no key. A "
+                    "session that runs shows the same bars."
                 ),
             )
         if tested:
-            with st.spinner("Listening: play something, and say something…"):
-                heard = live.check_process(microphone)
+            problem = live.start_check(microphone)
+            if problem:
+                failed = {"status": live.STATE_FAILED, "message": problem}
+                st.session_state.live_sound = (failed, microphone)
+            else:
+                # What was asked of the check: the answer is read against it.
+                st.session_state.live_checking = microphone
+                st.rerun()
+        if checking:
+            st.fragment(_live_check_view, run_every=LIVE_CHECK_REFRESH_SECONDS)()
+        elif st.session_state.get("live_sound"):
             # Kept, so that the answer is still there after the next click.
-            st.session_state.live_sound = (heard, microphone)
-        if st.session_state.get("live_sound"):
             _render_live_check(*st.session_state.live_sound)
     if not started:
         return
@@ -3546,7 +3836,7 @@ def _render_live_start(disabled: bool) -> None:
     if unknown:
         st.error(
             f"The live model does not take {', '.join(unknown)}: correct "
-            "**Languages of the meetings** on the Settings tab. It "
+            "**Languages of the meetings** under **Settings** above. It "
             f"takes: {', '.join(LIVE_LANGUAGES)}."
         )
         return
@@ -3554,7 +3844,8 @@ def _render_live_start(disabled: bool) -> None:
         problem = live.start_process(
             key,
             tuple(codes),
-            tuple(split_list(keywords)),
+            # Only what `.env` names: the page has no field for them.
+            chosen.keywords,
             microphone,
             delay,
             who,
@@ -3677,9 +3968,17 @@ def render_live_tab(disabled: bool = False) -> None:
     # either the start form or the running session, and reruns from its middle
     # after Start and Stop: without this, Stop reset the chosen answer model
     # and the languages typed into the form. Assigning a key to itself keeps it.
+    # Before any of them is drawn: a key cannot be assigned after its widget.
     for name in _LIVE_WIDGET_KEYS:
         if name in st.session_state:
             st.session_state[name] = st.session_state[name]
+    # The live transcript's settings, closed until opened, and first, in the
+    # same place whether a session runs or not: drawn before anything on the
+    # tab can start the page anew (Start, Stop, the sound test), so they are
+    # drawn in every run. Given a key, the box stays open or closed through
+    # the reruns.
+    with st.expander("Settings", icon=":material/tune:", key="live_settings"):
+        render_live_settings(disabled)
     if st.session_state.pop("live_still_finishing", False):
         st.info("The session is still finishing its last words; the page follows it.")
     status = live.read_status()

@@ -13,7 +13,9 @@ speakers', from which of the two devices was loud. One session runs at a time
 on a computer, as its own process; other processes (the page, the small
 window, a second command) see it through a locked file, read its status file,
 and ask things of it with files of their own: to stop, to hear nothing for a
-while (pause), to mark this moment in the transcript.
+while (pause), to mark this moment in the transcript, to end its paragraphs
+after another pause. Its status also says how loud each device is, so that a
+session listening to the wrong device is seen and not found out afterwards.
 
 This module is UI-agnostic — it never imports Streamlit. What the API takes
 and answers is written down in ``docs/live-mode-spec.md``.
@@ -24,6 +26,7 @@ import base64
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -32,7 +35,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -42,11 +45,13 @@ from websockets.sync.client import connect as _websocket_connect
 
 import audio
 import db
+import hotkey
 import serbian
 from checkpoints import try_lock
 from config import (
     BASE_DIR,
     LIVE_CAPTURE_BACKLOG_SECONDS,
+    LIVE_CHECK_FILENAME,
     LIVE_CHECK_SECONDS,
     LIVE_CHECK_START_SECONDS,
     LIVE_CHUNK_MS,
@@ -60,6 +65,8 @@ from config import (
     LIVE_JOIN_GAP_SECONDS,
     LIVE_JOIN_WORDS,
     LIVE_LANGUAGES,
+    LIVE_LEVEL_FLOOR_DBFS,
+    LIVE_LEVEL_FULL_DBFS,
     LIVE_LOCK_FILENAME,
     LIVE_LOCK_RETRY_SECONDS,
     LIVE_MARK_FILENAME,
@@ -72,8 +79,12 @@ from config import (
     LIVE_NOISE_WARMUP_MS,
     LIVE_NOISE_WINDOW_MS,
     LIVE_ORDER_WAIT_SECONDS,
+    LIVE_PARAGRAPH_FILENAME,
+    LIVE_PARAGRAPH_MAX_SECONDS,
     LIVE_PARAGRAPH_PAUSE_MAX,
     LIVE_PARAGRAPH_PAUSE_MIN,
+    LIVE_PARAGRAPH_SOFT_SECONDS,
+    LIVE_PARAGRAPH_TAKEN_FILENAME,
     LIVE_PAUSE_FILENAME,
     LIVE_PAUSE_MS,
     LIVE_PAUSE_WAIT_SECONDS,
@@ -87,6 +98,7 @@ from config import (
     LIVE_RECONNECT_WAIT_SECONDS,
     LIVE_RENEW_RETRY_SECONDS,
     LIVE_SAMPLE_RATE,
+    LIVE_SENTENCE_ABBREVIATIONS,
     LIVE_SESSION_MINUTES,
     LIVE_SHORT_PAUSE_MS,
     LIVE_SILENCE_RMS,
@@ -108,6 +120,7 @@ from config import (
     LIVE_WHO_SHARE,
     LIVE_WHO_SWITCH_MS,
     LIVE_WHO_THEM,
+    LIVE_WINDOW_HOTKEY,
     LIVE_WS_URL,
     PREFERENCE_SERBIAN_LATIN,
     PROVIDER_OPENAI,
@@ -168,8 +181,31 @@ PREFERENCE_QUIET_STOP = "live_quiet_stop"
 PREFERENCE_WINDOW = "live_window"
 WINDOW_ON = "on"
 WINDOW_OFF = "off"
+# Whether the small window has a Mark button: only once Settings stores
+# ``WINDOW_ON`` (off by default since 2026-12-06: Pause and Copy all only;
+# ``live --mark`` marks either way).
+PREFERENCE_WINDOW_MARK = "live_window_mark"
+# Whether Windows leaves the small window out of screenshots and screen
+# sharing (on unless ``WINDOW_OFF`` is stored: the words of the meeting are in
+# it), and the shortcut that hides and shows it, as :mod:`hotkey` writes one
+# (not stored: :data:`config.LIVE_WINDOW_HOTKEY`; stored empty: none).
+PREFERENCE_WINDOW_PRIVATE = "live_window_private"
+PREFERENCE_WINDOW_HOTKEY = "live_window_hotkey"
 # The pause in the speech that ends a paragraph, in seconds, as a number.
 PREFERENCE_PARAGRAPH_PAUSE = "live_paragraph_pause"
+# Names and terms for the model come from ``LIVE_KEYWORDS`` or ``--keyword``
+# only. The page had a field for them, kept as ``live_keywords`` (and, for a
+# few hours, a switch that hid it, ``live_keywords_shown``), until the owner
+# asked for it to go (2026-12-06 evening: "hide it completely, I do not need
+# it"); what was stored for either is no longer read: names out of sight must
+# not go on being sent.
+
+# The devices a loudness can be told of, as a status and a sound check name
+# them: what the speakers play, what the microphone hears, and a recording
+# played in their place.
+SIDE_SPEAKERS = "speakers"
+SIDE_MICROPHONE = "microphone"
+SIDE_RECORDING = "recording"
 
 # What begins a line of the transcript that is not speech: a moment somebody
 # marked, and where the session was paused and went on. (A line that stands
@@ -196,12 +232,17 @@ class Step:
             :data:`config.LIVE_WHO_ME`, :data:`config.LIVE_WHO_THEM`,
             :data:`config.LIVE_WHO_BOTH`, or empty when it cannot be told
             (one device only, a recording).
+        cut: For a ``"commit"`` step, the turn ended by its length, with
+            less quiet than the pause that is set: whoever spoke had not
+            stopped, so the paragraph is not over (see
+            :meth:`LiveTranscript.turn_ended`).
     """
 
     kind: str
     audio: bytes = b""
     at: float = 0.0
     who: str = ""
+    cut: bool = False
 
 
 class Sound(bytes):
@@ -236,6 +277,11 @@ class PauseDetector:
     Fed with :class:`Sound` of two devices, it also says who spoke in each
     turn, and ends a turn where the other side takes over, pause or no pause
     (:data:`config.LIVE_WHO_SWITCH_MS`).
+
+    A turn also ends by its length, at the first short quiet once it is
+    :data:`config.LIVE_SOFT_TURN_SECONDS` long, so that its final text is
+    not waited for longer than that. Such a turn says so (``Step.cut``):
+    its speaker has not stopped, and its paragraph goes on.
 
     Attributes:
         in_turn: True while a turn is open (speech has started and has not
@@ -315,6 +361,17 @@ class PauseDetector:
         self.in_turn = False
         self._preroll.clear()
         self._held.clear()
+
+    def set_pause(self, pause_ms: int) -> None:
+        """Change how much quiet ends a turn, from this moment on.
+
+        A turn that is open is judged by the new pause as well: the quiet it
+        has already had counts.
+
+        Args:
+            pause_ms: The new pause (see ``pause_ms`` of the class).
+        """
+        self._pause_ms = pause_ms
 
     def skip(self, pcm: bytes) -> None:
         """Let this sound pass unjudged: there is no session to send it to.
@@ -431,15 +488,21 @@ class PauseDetector:
             min(self._pause_ms, LIVE_SHORT_PAUSE_MS) if long_turn else self._pause_ms
         )
         if self._quiet_ms >= pause or self._turn_ms >= LIVE_MAX_TURN_SECONDS * 1000:
-            steps.append(self._close())
+            # By its length, where the quiet is shorter than the pause that
+            # is set: the speaker has not stopped.
+            steps.append(self._close(cut=self._quiet_ms < self._pause_ms))
         return steps
 
-    def _close(self) -> Step:
-        """Leave the open turn: commit it, or drop it when it held no speech."""
+    def _close(self, cut: bool = False) -> Step:
+        """Leave the open turn: commit it, or drop it when it held no speech.
+
+        Args:
+            cut: The turn ends by its length, not by a pause (``Step.cut``).
+        """
         self.in_turn = False
         if self._speech_ms < LIVE_MIN_SPEECH_MS:
             return Step("drop")
-        return Step("commit", at=self._spoke_ms / 1000, who=self._spoke())
+        return Step("commit", at=self._spoke_ms / 1000, who=self._spoke(), cut=cut)
 
     def _spoke(self) -> str:
         """Say whose the open turn was, by how long each side was heard in it."""
@@ -756,6 +819,68 @@ def _dbfs(rms: int) -> float | None:
     return round(20 * math.log10(rms / 32768), 1) if rms > 0 else None
 
 
+def _loudest(chunk: bytes) -> list[int]:
+    """Return how loud a piece of sound was at its loudest, device by device.
+
+    Args:
+        chunk: Mono 16-bit samples; :class:`Sound` of several devices, or
+            plain sound of one.
+
+    Returns:
+        The loudest frame's level (RMS) of each device, in the order the
+        devices were opened: the speakers, then the microphone. One value
+        for sound that does not say what each device gave.
+    """
+    peaks = []
+    for side in getattr(chunk, "sides", ()) or (bytes(chunk),):
+        peak = 0
+        for offset in range(0, len(side) - _SAMPLE_BYTES + 1, _FRAME_BYTES):
+            frame = side[offset : offset + _FRAME_BYTES]
+            frame = frame[: len(frame) - len(frame) % _SAMPLE_BYTES]
+            peak = max(peak, audioop.rms(frame, _SAMPLE_BYTES))
+        peaks.append(peak)
+    return peaks
+
+
+def _levels(peaks: list[int], recording: bool = False) -> dict[str, float | None]:
+    """Name each device's loudness, for a status or a sound check's progress.
+
+    Args:
+        peaks: The loudest level (RMS) of each device (see :func:`_loudest`).
+        recording: The sound is a recording played in the devices' place.
+
+    Returns:
+        Decibels below full scale (``None`` for no sound at all) under
+        :data:`SIDE_SPEAKERS` and, when there is a second device,
+        :data:`SIDE_MICROPHONE`; under :data:`SIDE_RECORDING` for a recording.
+    """
+    if recording:
+        return {SIDE_RECORDING: _dbfs(max(peaks, default=0))}
+    sides = (SIDE_SPEAKERS, SIDE_MICROPHONE)
+    return {side: _dbfs(peak) for side, peak in zip(sides, peaks, strict=False)}
+
+
+def level_share(dbfs: float | None) -> float:
+    """Return where a loudness lies on a bar: 0 for its empty end, 1 for full.
+
+    Args:
+        dbfs: Decibels below full scale; ``None`` for no sound at all.
+    """
+    if dbfs is None:
+        return 0.0
+    span = LIVE_LEVEL_FULL_DBFS - LIVE_LEVEL_FLOOR_DBFS
+    return min(1.0, max(0.0, (dbfs - LIVE_LEVEL_FLOOR_DBFS) / span))
+
+
+def level_loud(dbfs: float | None) -> bool:
+    """Return True for a loudness that counts as speech, not as the room.
+
+    Args:
+        dbfs: Decibels below full scale; ``None`` for no sound at all.
+    """
+    return dbfs is not None and dbfs >= (_dbfs(LIVE_SILENCE_RMS) or 0.0)
+
+
 # How a part of a sound check's answer is to be read: the device gave sound;
 # it gave none, which is no fault by itself; something is to be put right.
 CHECK_OK = "ok"
@@ -832,6 +957,7 @@ def check_sound(
     seconds: float = LIVE_CHECK_SECONDS,
     microphone: bool = True,
     chunks: Iterator[bytes] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Listen to the speakers and the microphone for a moment and say what came.
 
@@ -844,6 +970,10 @@ def check_sound(
         seconds: How long to listen.
         microphone: Also listen to the microphone.
         chunks: The sound, instead of this computer's devices (for tests).
+        on_progress: Called after each piece of sound with ``left`` (the
+            seconds it still listens) and ``levels`` (how loud each device
+            was in that piece; see :func:`_levels`), for whoever shows the
+            check while it runs.
 
     Returns:
         ``seconds`` listened; ``speakers`` and ``microphone`` (``None`` when
@@ -883,6 +1013,11 @@ def check_sound(
                     loud[index] += level >= LIVE_SILENCE_RMS
                 rest[index] = sound[whole:]
             heard += len(chunk)
+            if on_progress:
+                left = max(0.0, seconds - heard / _SECOND_BYTES)
+                on_progress(
+                    {"left": round(left, 1), "levels": _levels(_loudest(chunk))}
+                )
             if heard >= seconds * _SECOND_BYTES:
                 break
     finally:
@@ -923,44 +1058,93 @@ def check_sound(
     }
 
 
-def check_process(microphone: bool = True) -> dict[str, Any]:
-    """Run the sound check as a command of its own and return its answer.
+# The sound check the page started: its process and the moment it was started
+# (under "process" and "since"); empty when there is none.
+_check: dict[str, Any] = {}
+_NO_CHECK_ANSWER = (
+    "The sound check gave no answer; try `live --check` on the command line to see why."
+)
 
-    What "Test the sound" on the page does. The capture library is native
-    code: a fault in it must not take the page down with it, as it could
-    not were the check a call inside the page.
+
+def write_check(said: dict[str, Any], sure: bool = False) -> None:
+    """Say how a sound check stands, or what it found, for whoever shows it.
+
+    Args:
+        said: While it listens, what :func:`check_sound` gives its
+            ``on_progress``; at the end the command's answer, with a
+            ``status``.
+        sure: Try again when a reader holds the file open this instant (the
+            answer has no next write; the progress has).
+    """
+    _write_state(LIVE_CHECK_FILENAME, said, sure)
+
+
+def read_check() -> dict[str, Any] | None:
+    """Return what the sound check last said about itself (see :func:`write_check`)."""
+    return _read_state(LIVE_CHECK_FILENAME)
+
+
+def start_check(microphone: bool = True) -> str | None:
+    """Start the sound check as a command of its own, without waiting for it.
+
+    What "Test the sound" on the page does. A command of its own because the
+    capture library is native code: a fault in it must not take the page down
+    with it. Not waited for, so that the page can show the levels while the
+    check listens (:func:`read_check`) and take its answer when there is one
+    (:func:`check_answer`).
 
     Args:
         microphone: Also listen to the microphone.
 
     Returns:
-        The answer of ``cli.py live --check``: ``status`` ``checked`` with
-        what :func:`check_sound` returns, or ``failed`` with a ``message``.
+        ``None`` once the check is on its way; otherwise why it is not.
     """
+    _remove(_state_file(LIVE_CHECK_FILENAME))
     command = [sys.executable, str(BASE_DIR / "cli.py"), "live", "--check"]
     if not microphone:
         command.append("--no-microphone")
     try:
-        done = subprocess.run(
+        process = subprocess.Popen(
             command,
             cwd=BASE_DIR,
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=LIVE_CHECK_SECONDS + LIVE_CHECK_START_SECONDS,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            check=False,
         )
-        answer = json.loads(done.stdout.decode("utf-8", "replace"))
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        answer = None
-        logger.warning("The sound check gave no answer: %s", type(exc).__name__)
-    if not isinstance(answer, dict):
-        return {
-            "status": STATE_FAILED,
-            "message": "The sound check gave no answer; try `live --check` on "
-            "the command line to see why.",
-        }
-    return answer
+    except OSError as exc:
+        logger.warning("The sound check could not be started: %s", type(exc).__name__)
+        return "The sound check could not be started."
+    _check.update(process=process, since=time.monotonic())
+    return None
+
+
+def check_answer() -> dict[str, Any] | None:
+    """Return the answer of the sound check that :func:`start_check` started.
+
+    Returns:
+        ``None`` while it still listens. Then the answer of ``cli.py live
+        --check``: ``status`` ``checked`` with what :func:`check_sound`
+        returns, or ``failed`` with a ``message``, also for a check that
+        ended, or took too long, without an answer.
+    """
+    said = read_check() or {}
+    process = _check.get("process")
+    if not said.get("status") and process is not None:
+        if process.poll() is None:
+            waited = time.monotonic() - _check["since"]
+            if waited < LIVE_CHECK_SECONDS + LIVE_CHECK_START_SECONDS:
+                return None
+            with suppress(OSError):
+                process.kill()
+        else:
+            # It may have answered between the two looks.
+            said = read_check() or {}
+    _check.clear()
+    if said.get("status"):
+        return said
+    logger.warning("The sound check gave no answer")
+    return {"status": STATE_FAILED, "message": _NO_CHECK_ANSWER}
 
 
 class Connection(Protocol):
@@ -1186,7 +1370,8 @@ class _Turn:
     ``at`` and ``ended``: when its speech began and ended, in seconds from the
     session's start; ``committed``: the clock's moment its text was asked for;
     ``who``: who spoke in it (a key of :data:`config.LIVE_WHO_LABELS`, or
-    empty when that is not known).
+    empty when that is not known); ``cut``: it ended by its length, not by a
+    pause (``Step.cut``).
     """
 
     at: float
@@ -1196,6 +1381,71 @@ class _Turn:
     lost: bool = False
     failed: bool = False
     who: str = ""
+    cut: bool = False
+
+
+# Where a sentence ends: its mark, and what may close it after the mark.
+_SENTENCE_MARKS = ".?!…"
+_SENTENCE_CLOSERS = "\"'”’»)]"
+_SENTENCE_OPENERS = "\"'“‘«(["
+_SENTENCE_GAP = re.compile(
+    rf"[{re.escape(_SENTENCE_MARKS)}]+[{re.escape(_SENTENCE_CLOSERS)}]*\s+"
+)
+
+
+def _abbreviated(before: str) -> bool:
+    """Say whether the full stop a text ends with belongs to an abbreviation.
+
+    Args:
+        before: The text up to and including the mark.
+    """
+    if not before.endswith(".") or before.endswith(".."):
+        return False
+    words = before[:-1].split()
+    word = words[-1] if words else ""
+    return (
+        "." in word
+        or (len(word) == 1 and word.isalpha())
+        or word.lower() in LIVE_SENTENCE_ABBREVIATIONS
+    )
+
+
+def ends_sentence(text: str) -> bool:
+    """Say whether a text ends where a sentence does.
+
+    Args:
+        text: A paragraph, or the part of one written so far.
+
+    Returns:
+        True when it ends in a full stop, a question or an exclamation mark
+        (closing quotes or brackets after it allowed) that is no
+        abbreviation's.
+    """
+    body = text.rstrip().rstrip(_SENTENCE_CLOSERS)
+    return bool(body) and body[-1] in _SENTENCE_MARKS and not _abbreviated(body)
+
+
+def sentence_break(text: str) -> int:
+    """Find where the second sentence of a text begins.
+
+    Args:
+        text: What was said in one turn.
+
+    Returns:
+        The index of the first sentence's successor: after a mark that ends
+        a sentence and the space behind it, where a capital letter or an
+        opening quote follows. 0 when the text holds no such place (one
+        sentence, or part of one).
+    """
+    for found in _SENTENCE_GAP.finditer(text):
+        after = text[found.end() : found.end() + 1]
+        if not (after.isupper() or (after and after in _SENTENCE_OPENERS)):
+            continue
+        marks = found.group().rstrip().rstrip(_SENTENCE_CLOSERS)
+        if _abbreviated(text[: found.start() + len(marks)]):
+            continue
+        return found.end()
+    return 0
 
 
 class LiveTranscript:
@@ -1212,6 +1462,15 @@ class LiveTranscript:
     continues the paragraph before it, or the next turn continues it. So the
     blank line that parts two paragraphs is written ahead of the second one,
     not after the first, and the file is only ever added to.
+
+    A turn that ended by its length, not by a pause, is not the end of its
+    paragraph either: the next turn of the same side continues it when its
+    speech began before the pause that is set had passed (``pause``). A
+    paragraph that goes on like that ends where a sentence does once it is
+    :data:`config.LIVE_PARAGRAPH_SOFT_SECONDS` long, inside a turn's text if
+    need be, and at :data:`config.LIVE_PARAGRAPH_MAX_SECONDS` wherever a
+    turn ends. The words are the model's own, capitals included: a turn's
+    first word is written with a capital also where the sentence goes on.
 
     A turn whose speaker is known begins with that side's label after its
     time (``(0:12) Me: …``, :data:`config.LIVE_WHO_LABELS`), and continues
@@ -1233,12 +1492,16 @@ class LiveTranscript:
             session's start (0.0 before the first). A turn counts once it
             is settled, whether it got its text or never did; one that
             OpenAI answered with no words at all was a noise, not speech.
+        pause: The quiet that ends a paragraph, in seconds, as the session
+            cuts by it now: a turn that was cut by its length continues its
+            paragraph only when the next one began sooner than this.
     """
 
     def __init__(
         self,
         path: Path,
         on_paragraph: Callable[[str], None] | None = None,
+        pause: float = LIVE_PAUSE_MS / 1000,
     ) -> None:
         """Create the file, empty.
 
@@ -1247,16 +1510,20 @@ class LiveTranscript:
             on_paragraph: Called with each turn's text as it is written,
                 with the moment it was said (also when the file continues
                 the paragraph before it instead of starting one).
+            pause: The quiet that ends a paragraph, in seconds (see
+                ``pause`` of the class).
         """
         self.path = path
         self.paragraphs = 0
         self.last = ""
         self.spoke_until = 0.0
+        self.pause = pause
         self._on_paragraph = on_paragraph
         self._lock = threading.RLock()
         # Turns begun and not yet answered with "committed": when the speech
-        # of each began and, once the turn is closed, ended, and who spoke.
-        self._starts: deque[tuple[float, float, str]] = deque()
+        # of each began and, once the turn is closed, ended, who spoke, and
+        # whether it ended by its length.
+        self._starts: deque[tuple[float, float, str, bool]] = deque()
         self._turns: dict[str, _Turn] = {}
         self._partial: dict[str, str] = {}
         # Turns the others stopped waiting for, by item id: when each began,
@@ -1274,6 +1541,10 @@ class LiveTranscript:
         self._open_end: float | None = None
         self._open_short = False
         self._open_who = ""
+        # And when that paragraph's speech began, and whether the turn written
+        # into it last ended by its length (its speaker had not stopped).
+        self._open_began = 0.0
+        self._open_cut = False
         # Marks and pauses that wait for a turn begun before them: when each
         # was made, and its line.
         self._notes: list[tuple[float, str]] = []
@@ -1287,19 +1558,22 @@ class LiveTranscript:
     def turn_started(self, at: float) -> None:
         """Note that a turn began ``at`` seconds into the session."""
         with self._lock:
-            self._starts.append((at, at, ""))
+            self._starts.append((at, at, "", False))
 
-    def turn_ended(self, at: float, who: str = "") -> None:
+    def turn_ended(self, at: float, who: str = "", cut: bool = False) -> None:
         """Note when the speech of the turn begun last ended, and who spoke.
 
         Args:
             at: Seconds from the session's start.
             who: A key of :data:`config.LIVE_WHO_LABELS`, or empty when the
                 speaker is not known.
+            cut: The turn ended by its length, not by a pause
+                (``Step.cut``): its paragraph is not over if the same side
+                goes on at once.
         """
         with self._lock:
             if self._starts:
-                self._starts[-1] = (self._starts[-1][0], at, who)
+                self._starts[-1] = (self._starts[-1][0], at, who, cut)
 
     def turn_dropped(self) -> None:
         """Forget the turn that was started last and will not be committed."""
@@ -1361,11 +1635,11 @@ class LiveTranscript:
         item_id = event.get("item_id") or ""
         with self._lock:
             if kind == "input_audio_buffer.committed":
-                at, ended, who = (
-                    self._starts.popleft() if self._starts else (0.0, 0.0, "")
+                at, ended, who, cut = (
+                    self._starts.popleft() if self._starts else (0.0, 0.0, "", False)
                 )
                 self._turns[item_id] = _Turn(
-                    at=at, ended=ended, committed=time.monotonic(), who=who
+                    at=at, ended=ended, committed=time.monotonic(), who=who, cut=cut
                 )
             elif kind == "conversation.item.input_audio_transcription.delta":
                 self._partial[item_id] = self._partial.get(item_id, "") + (
@@ -1546,24 +1820,68 @@ class LiveTranscript:
         It continues the paragraph written last when it began soon after that
         one's speech ended and either of the two is a word or two long: this
         turn (an "Okay." after what somebody said), or all of that paragraph
-        so far (an "Okay," before what somebody goes on to say). Two turns of
-        more words each are never joined, nor are turns of different sides.
+        so far (an "Okay," before what somebody goes on to say). It also
+        continues that paragraph when the turn written last ended by its
+        length and this one began before the pause that is set had passed:
+        the speaker never stopped (:meth:`_go_on`). Turns of different sides
+        are never joined.
         """
         short = len(text.split()) <= LIVE_JOIN_WORDS
-        near = (
-            self._open_end is not None
-            and turn.at - self._open_end <= LIVE_JOIN_GAP_SECONDS
-            and turn.who == self._open_who
-        )
+        same = self._open_end is not None and turn.who == self._open_who
+        gap = turn.at - self._open_end if self._open_end is not None else 0.0
         moment = self._moment(turn.at, turn.who)
-        if near and (short or self._open_short):
+        began = self._open_began
+        if same and gap <= LIVE_JOIN_GAP_SECONDS and (short or self._open_short):
             self._append(text, joined=moment)
             self._open_short = self._open_short and short
+        elif same and self._open_cut and gap < self.pause:
+            began = self._go_on(turn, text, moment)
+            self._open_short = False
         else:
             self._append(f"{moment}{text}")
             self._open_short = short
+            began = turn.at
         self._open_end = turn.ended
         self._open_who = turn.who
+        self._open_began = began
+        self._open_cut = turn.cut
+
+    def _go_on(self, turn: _Turn, text: str, moment: str) -> float:
+        """Write a turn whose speaker had not stopped since the one before.
+
+        It continues the paragraph, until that is
+        :data:`config.LIVE_PARAGRAPH_SOFT_SECONDS` long: from then on the
+        paragraph ends where a sentence does, which is before this turn when
+        the text so far ends one, else at the first such place inside this
+        turn's text (the rest begins the next paragraph, at a moment reckoned
+        from how far into the text it stands). A paragraph that is
+        :data:`config.LIVE_PARAGRAPH_MAX_SECONDS` long ends before this turn
+        whatever its last words are.
+
+        Args:
+            turn: The turn.
+            text: What was said in it.
+            moment: What the turn's own paragraph would begin with.
+
+        Returns:
+            When the speech of the paragraph that is open afterwards began.
+        """
+        age = turn.at - self._open_began
+        long_enough = age >= LIVE_PARAGRAPH_SOFT_SECONDS
+        if age >= LIVE_PARAGRAPH_MAX_SECONDS or (
+            long_enough and ends_sentence(self.last)
+        ):
+            self._append(f"{moment}{text}")
+            return turn.at
+        began = self._open_began
+        rest = sentence_break(text) if long_enough else 0
+        if not rest:
+            self._append(text, joined=moment)
+            return began
+        self._append(text[:rest].rstrip(), joined=moment)
+        at = turn.at + (turn.ended - turn.at) * rest / len(text)
+        self._append(f"{self._moment(at, turn.who)}{text[rest:]}")
+        return at
 
     @staticmethod
     def _moment(at: float, who: str) -> str:
@@ -1682,6 +2000,8 @@ class LiveResult:
         paragraphs: Paragraphs written.
         cost_usd: The sent sound at the model's price; an estimate.
         message: Why it stopped or failed, when there is something to say.
+        paragraph_pause: Seconds of quiet that ended a paragraph when the
+            session ended (it can be changed while a session runs).
     """
 
     state: str
@@ -1693,6 +2013,7 @@ class LiveResult:
     paragraphs: int = 0
     cost_usd: float = 0.0
     message: str = ""
+    paragraph_pause: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1707,6 +2028,13 @@ class ChosenSettings:
             speech; 0 for never.
         window: Show the small window with Stop while the session runs.
         paragraph_pause: Seconds of quiet that end a paragraph.
+        keywords: Names and terms the model should recognise.
+        window_mark: The small window has a Mark button (off unless it is
+            switched on in Settings).
+        window_private: Windows leaves the small window out of screenshots
+            and screen sharing (on unless it is switched off in Settings).
+        window_hotkey: The shortcut that hides and shows the small window,
+            as :func:`hotkey.parse` reads it; empty for none.
     """
 
     languages: tuple[str, ...]
@@ -1715,6 +2043,10 @@ class ChosenSettings:
     quiet_stop_minutes: float
     window: bool
     paragraph_pause: float
+    keywords: tuple[str, ...] = ()
+    window_mark: bool = False
+    window_private: bool = True
+    window_hotkey: str = ""
 
 
 def paragraph_pause(text: str | float | None) -> float | None:
@@ -1756,14 +2088,17 @@ def quiet_minutes(text: str | None) -> float | None:
 def chosen_settings() -> ChosenSettings:
     """Return what a live transcript starts with unless it is told otherwise.
 
-    What was chosen in Settings on the page (kept in the history database)
-    comes before what ``.env`` says, which comes before the app's own
-    defaults. A stored value that is no longer valid is passed over.
+    What was chosen in the Live tab's Settings box on the page (kept in the
+    history database) comes before what ``.env`` says, which comes before
+    the app's own defaults. A stored value that is no longer valid is passed
+    over.
 
     Returns:
         The languages, the model's delay, the labels for who spoke, the
-        quiet minutes after which a session ends, the small window, and the
-        pause that ends a paragraph.
+        quiet minutes after which a session ends, the small window (whether
+        it has Mark, whether it is left out of screen captures, its
+        shortcut), the pause that ends a paragraph, and the names and terms,
+        which only ``.env`` gives (the page has no field for them).
     """
     settings = get_settings()
     stored = db.get_preferences()
@@ -1783,6 +2118,13 @@ def chosen_settings() -> ChosenSettings:
         stored.get(PREFERENCE_WINDOW, ""), settings.live_window
     )
     pause = paragraph_pause(stored.get(PREFERENCE_PARAGRAPH_PAUSE))
+    keywords = split_list(settings.live_keywords)
+    # Stored empty: no shortcut. Stored as something that is no shortcut (or
+    # not stored): the app's own.
+    typed = stored.get(PREFERENCE_WINDOW_HOTKEY)
+    shortcut = hotkey.parse(typed) or hotkey.parse(LIVE_WINDOW_HOTKEY)
+    if typed is not None and not typed.strip():
+        shortcut = None
     return ChosenSettings(
         languages=tuple(languages),
         delay=delay,
@@ -1792,6 +2134,10 @@ def chosen_settings() -> ChosenSettings:
         ),
         window=window,
         paragraph_pause=settings.live_paragraph_pause if pause is None else pause,
+        keywords=tuple(keywords),
+        window_mark=stored.get(PREFERENCE_WINDOW_MARK) == WINDOW_ON,
+        window_private=stored.get(PREFERENCE_WINDOW_PRIVATE) != WINDOW_OFF,
+        window_hotkey=shortcut.text if shortcut else "",
     )
 
 
@@ -1973,6 +2319,63 @@ def request_mark(words: str = "") -> bool:
     return True
 
 
+def request_paragraph_pause(seconds: float) -> bool:
+    """Ask the running session to end its paragraphs after another pause.
+
+    The session takes it at its next look; from then on a paragraph ends
+    after that much quiet, the one being spoken included.
+
+    Args:
+        seconds: The pause, as :func:`paragraph_pause` takes it.
+
+    Returns:
+        False when no session is running (nothing was asked).
+    """
+    if not is_running():
+        return False
+    path = _state_file(LIVE_PARAGRAPH_FILENAME)
+    scratch = path.with_suffix(".tmp")
+    # In one step, so the session never takes half a number; tried again
+    # when the session is taking the one before this instant.
+    for _ in range(LIVE_STATE_TRIES):
+        try:
+            scratch.write_text(f"{seconds:g}", encoding="utf-8")
+            scratch.replace(path)
+        except OSError:
+            time.sleep(LIVE_STATE_RETRY_SECONDS)
+            continue
+        return True
+    logger.warning("The new paragraph pause could not be handed to the session")
+    return True
+
+
+def set_paragraph_pause(
+    seconds: float, wait: float = LIVE_PAUSE_WAIT_SECONDS
+) -> bool | None:
+    """Change the pause that ends a paragraph of the running session, and wait for it.
+
+    Args:
+        seconds: The pause, as :func:`paragraph_pause` takes it.
+        wait: Seconds to wait for the session's status to say so.
+
+    Returns:
+        ``None`` when no session is running; True once its status names the
+        new pause; False when it had not said so in time (it still will).
+    """
+    if not request_paragraph_pause(seconds):
+        return None
+    # As the session reads it back from the file.
+    asked = float(f"{seconds:g}")
+    deadline = time.monotonic() + wait
+    while is_running():
+        if (read_status() or {}).get("paragraph_pause") == asked:
+            return True
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(LIVE_STATE_RETRY_SECONDS)
+    return False
+
+
 def transcript_moved(old_name: str, new_path: Path) -> bool:
     """Tell the latest session's status that its transcript has a new place.
 
@@ -2006,16 +2409,25 @@ def read_status() -> dict[str, Any] | None:
         while a session runs, so a read that meets the writer is tried again
         rather than answered with "no session".
     """
-    path = _state_file(LIVE_STATUS_FILENAME)
+    return _read_state(LIVE_STATUS_FILENAME)
+
+
+def _read_state(name: str) -> dict[str, Any] | None:
+    """Return what a file of the state folder says; ``None`` when there is none.
+
+    Args:
+        name: The file (the status, the sound check's).
+    """
+    path = _state_file(name)
     for _ in range(LIVE_STATE_TRIES):
         try:
-            status = json.loads(path.read_text("utf-8"))
+            said = json.loads(path.read_text("utf-8"))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
             time.sleep(LIVE_STATE_RETRY_SECONDS)
             continue
-        return status if isinstance(status, dict) else None
+        return said if isinstance(said, dict) else None
     return None
 
 
@@ -2028,18 +2440,53 @@ def _write_status(status: dict[str, Any], sure: bool = False) -> None:
             running session's writes need not (the next follows in a second);
             the first and the last one of a session have no next.
     """
-    path = _state_file(LIVE_STATUS_FILENAME)
+    _write_state(LIVE_STATUS_FILENAME, status, sure)
+
+
+def _write_state(name: str, said: dict[str, Any], sure: bool = False) -> None:
+    """Replace a file of the state folder in one step.
+
+    Args:
+        name: The file (the status, the sound check's).
+        said: What to write.
+        sure: Try again when a reader holds the file open this instant.
+    """
+    path = _state_file(name)
     scratch = path.with_suffix(".tmp")
     for _ in range(LIVE_STATE_TRIES if sure else 1):
         try:
-            scratch.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+            scratch.write_text(json.dumps(said, ensure_ascii=False), encoding="utf-8")
             scratch.replace(path)
         except OSError:
             time.sleep(LIVE_STATE_RETRY_SECONDS if sure else 0)
             continue
         return
     if sure:
-        logger.warning("The live session's status could not be written")
+        logger.warning("%s could not be written", path.name)
+
+
+def _taken(name: str, taken_name: str) -> str | None:
+    """Take what was asked of the session through a file, and remove the file.
+
+    Args:
+        name: The file others write into (a mark, a new pause).
+        taken_name: Its name while the session reads it.
+
+    Returns:
+        The file's text; ``None`` when nothing was asked.
+    """
+    taken = _state_file(taken_name)
+    with suppress(OSError):
+        # Taken away first, so that what is asked while this is read starts a
+        # new file. Fails when there is none (nearly always), or while
+        # somebody is writing into it: then at the next look.
+        _state_file(name).replace(taken)
+    try:
+        text = taken.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    _remove(taken)
+    return text
 
 
 def _remove(path: Path) -> None:
@@ -2355,11 +2802,15 @@ class _Runner:
         self.detector = PauseDetector(
             who=request.who, pause_ms=round(request.paragraph_pause * 1000)
         )
-        self.transcript = LiveTranscript(request.transcript, on_paragraph)
+        self.transcript = LiveTranscript(
+            request.transcript, on_paragraph, pause=request.paragraph_pause
+        )
         self.session: _Session | None = None
         self.failure: AppError | None = None
         # True while the session was asked to hear nothing (`request_pause`).
         self.paused = False
+        # Each device's loudest moment since the status was last written.
+        self._loud: list[int] = []
         self._update = session_update(
             request.languages, request.keywords, request.prompt, request.delay
         )
@@ -2448,6 +2899,10 @@ class _Runner:
         asked = pause_asked()
         if asked != self.paused:
             self._pause(asked)
+        for index, level in enumerate(_loudest(chunk)):
+            if index == len(self._loud):
+                self._loud.append(0)
+            self._loud[index] = max(self._loud[index], level)
         if not self.session:
             self.detector.skip(chunk)
             self._quiet_from = self.detector.heard_ms / 1000
@@ -2476,20 +2931,25 @@ class _Runner:
 
     def take_marks(self) -> None:
         """Write the moments marked since the last look into the transcript."""
-        taken = _state_file(LIVE_MARK_TAKEN_FILENAME)
-        with suppress(OSError):
-            # Taken away first, so that a mark made while this one is read
-            # starts a new file. Fails when there is none (nearly always),
-            # or while somebody is writing a mark: then at the next look.
-            _state_file(LIVE_MARK_FILENAME).replace(taken)
-        try:
-            marks = taken.read_text(encoding="utf-8").splitlines()
-        except OSError:
+        marks = _taken(LIVE_MARK_FILENAME, LIVE_MARK_TAKEN_FILENAME)
+        if marks is None:
             return
-        _remove(taken)
         at = self.detector.heard_ms / 1000
-        for words in marks:
+        for words in marks.splitlines():
             self.transcript.mark(at, words)
+
+    def take_changes(self) -> None:
+        """Take the pause that ends a paragraph, when another one was asked for."""
+        asked = _taken(LIVE_PARAGRAPH_FILENAME, LIVE_PARAGRAPH_TAKEN_FILENAME)
+        seconds = paragraph_pause(asked.strip()) if asked else None
+        if seconds is None or seconds == self.request.paragraph_pause:
+            return
+        self.request = replace(self.request, paragraph_pause=seconds)
+        self.detector.set_pause(round(seconds * 1000))
+        self.transcript.pause = seconds
+        # Said at once: whoever asked is waiting for the status to say so.
+        self._status_due = 0.0
+        logger.info("Live session: a paragraph now ends after %g s of quiet", seconds)
 
     def apply(self, step: Step) -> None:
         """Do what one step of the pause detector says."""
@@ -2507,7 +2967,7 @@ class _Runner:
                     }
                 )
         elif step.kind == "commit":
-            self.transcript.turn_ended(step.at, step.who)
+            self.transcript.turn_ended(step.at, step.who, step.cut)
             self.session.send({"type": "input_audio_buffer.commit"})
         else:
             self.session.send({"type": "input_audio_buffer.clear"})
@@ -2530,10 +2990,12 @@ class _Runner:
         else:
             self._renew_if_old(now)
         self.take_marks()
+        self.take_changes()
         self.transcript.tick()
         if time.monotonic() >= self._status_due:
             self._status_due = time.monotonic() + LIVE_STATUS_INTERVAL_SECONDS
             _write_status(self.status(STATE_RUNNING))
+            self._loud = []
 
     def _connection_lost(self, now: float) -> None:
         """Take note that the connection is gone; the next tries follow by themselves.
@@ -2661,6 +3123,14 @@ class _Runner:
             # the session ends by itself (0: never).
             "quiet_seconds": round(self.quiet_seconds()),
             "quiet_stop_minutes": self._quiet_stop,
+            # How loud each device was at its loudest since the last status
+            # (see `_levels`); None while it does not listen: before it is
+            # up, while it is paused, once it is over.
+            "levels": (
+                _levels(self._loud, self.request.source == LIVE_SOURCE_FILE)
+                if state == STATE_RUNNING and not self.paused
+                else None
+            ),
             "message": message,
         }
 
@@ -2680,8 +3150,9 @@ def run(
     longest time, or once nothing has been said for the request's quiet
     minutes. Its text is in the request's transcript file from the first
     paragraph on, and :func:`read_status` shows how it stands, once a second.
-    While it runs it can be paused (:func:`request_pause`) and a moment of it
-    marked (:func:`request_mark`).
+    While it runs it can be paused (:func:`request_pause`), a moment of it
+    marked (:func:`request_mark`), and the pause that ends its paragraphs
+    changed (:func:`request_paragraph_pause`).
 
     Args:
         request: What to listen to and how.
@@ -2708,6 +3179,8 @@ def run(
             _state_file(LIVE_PAUSE_FILENAME),
             _state_file(LIVE_MARK_FILENAME),
             _state_file(LIVE_MARK_TAKEN_FILENAME),
+            _state_file(LIVE_PARAGRAPH_FILENAME),
+            _state_file(LIVE_PARAGRAPH_TAKEN_FILENAME),
         ]
         for leftover in asked:
             _remove(leftover)

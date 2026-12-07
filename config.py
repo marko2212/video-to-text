@@ -565,6 +565,21 @@ LIVE_MAX_TURN_SECONDS: int = 30
 # in that first session, not from a comparison of values.
 LIVE_JOIN_WORDS: int = 2
 LIVE_JOIN_GAP_SECONDS: float = 4.0
+# A turn that ended by its length (LIVE_SOFT_TURN_SECONDS, LIVE_MAX_TURN_SECONDS)
+# and not by the pause is not the end of a paragraph. In the first whole
+# meeting (2026-12-07, 42:51, 185 paragraphs) three paragraphs in four ended
+# inside a sentence: people in a meeting do not stop for a second, so nearly
+# every turn ended at 15 s, whatever pause was set. The next turn of the same
+# side continues the paragraph when it began before the pause that is set had
+# passed. Such a paragraph ends where a sentence does once it is
+# LIVE_PARAGRAPH_SOFT_SECONDS long (inside a turn's text if need be), and at
+# LIVE_PARAGRAPH_MAX_SECONDS wherever a turn ends (speech that comes without
+# full stops).
+LIVE_PARAGRAPH_SOFT_SECONDS: float = 30.0
+LIVE_PARAGRAPH_MAX_SECONDS: float = 90.0
+# A full stop after one of these is not a sentence's end ("Dr. Jones"); nor is
+# one after a single letter or inside a word with dots ("U.S.").
+LIVE_SENTENCE_ABBREVIATIONS: tuple[str, ...] = ("mr", "mrs", "ms", "dr", "prof", "vs")
 # A turn with less speech than this (a click, a cough) is dropped, not sent
 # for a final text. The API itself refuses a commit under 100 ms.
 LIVE_MIN_SPEECH_MS: int = 300
@@ -664,7 +679,21 @@ LIVE_PAUSE_WAIT_SECONDS: float = 3.0
 LIVE_MARK_FILENAME: str = "mark"
 LIVE_MARK_TAKEN_FILENAME: str = "mark.taken"
 LIVE_MARK_MAX_CHARS: int = 200
+# The pause that ends a paragraph can be changed while a session runs: the
+# seconds are put into this file (the page, or `live --change-paragraph-pause`)
+# and the session takes it at its next look, the way it takes marks. Whoever
+# asked waits up to LIVE_PAUSE_WAIT_SECONDS for the session to say so.
+LIVE_PARAGRAPH_FILENAME: str = "paragraph"
+LIVE_PARAGRAPH_TAKEN_FILENAME: str = "paragraph.taken"
 LIVE_STATUS_INTERVAL_SECONDS: float = 1.0
+# How loud each device is, for whoever shows it (the Live tab, the small
+# window, the sound test): the loudest tenth of a second since the last look,
+# in decibels below full scale. On a bar LIVE_LEVEL_FLOOR_DBFS is the empty end
+# and LIVE_LEVEL_FULL_DBFS the full one: speech into a laptop's or a headset's
+# microphone lies between about -40 and -15, and what counts as speech at all
+# (LIVE_SILENCE_RMS) begins at -44.
+LIVE_LEVEL_FLOOR_DBFS: float = -60.0
+LIVE_LEVEL_FULL_DBFS: float = -10.0
 # The status file is replaced every second while another process may be
 # reading it: a read or a last write that meets the other side is tried again
 # this many times, this far apart. A start that meets a look at the lock
@@ -696,9 +725,14 @@ LIVE_ANSWER_WAIT_SECONDS: float = 180.0
 # `live --check` and "Test the sound" on the page: both devices are listened
 # to for this long, and each one's loudness is said. Nothing is sent or kept.
 # The page runs the check as a command of its own and waits this much longer
-# for its answer than the listening takes.
+# for its answer than the listening takes. While it listens the check says
+# into LIVE_CHECK_FILENAME what it hears and how long it still listens, and at
+# its end its answer: the page, which looks every LIVE_CHECK_REFRESH_SECONDS,
+# shows the levels moving and counts the seconds down.
 LIVE_CHECK_SECONDS: float = 5.0
 LIVE_CHECK_START_SECONDS: float = 20.0
+LIVE_CHECK_FILENAME: str = "check.json"
+LIVE_CHECK_REFRESH_SECONDS: float = 0.25
 LIVE_PAGE_REFRESH_SECONDS: float = 1.0
 # The height of the box the growing transcript is shown in, in pixels; it
 # follows the newest text while the reader has not scrolled away from it.
@@ -720,6 +754,17 @@ LIVE_WINDOW_MARGIN: int = 24
 # How long a button of the window says what it has just done ("Copied",
 # "Marked") before it shows its name again.
 LIVE_WINDOW_DONE_SECONDS: float = 2.0
+# The window's part that opens ("Show all"): the whole transcript, this many
+# lines of it at a time.
+LIVE_WINDOW_TEXT_LINES: int = 14
+# The shortcut that hides and shows the window from any program, until Settings
+# names another (empty there: none). Not Ctrl+Alt with a letter: that is AltGr,
+# which types letters on a Serbian keyboard. Cluely's own is Ctrl+\, which
+# editors use for splitting their view. The shortcut and the mouse wheel over
+# the opened transcript do not reach the window through Tk, so it asks this
+# often whether either was used.
+LIVE_WINDOW_HOTKEY: str = "ctrl+shift+space"
+LIVE_WINDOW_INPUT_POLL_MS: int = 50
 
 # A switch chosen in Settings on the page is kept in the history database
 # (db.get_preferences) as one of these two words, and comes before what `.env`

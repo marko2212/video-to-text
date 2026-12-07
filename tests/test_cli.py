@@ -1035,10 +1035,13 @@ def test_live_check_says_what_the_devices_give_and_starts_nothing(
     import live
 
     asked = []
+    while_listening = []
     heard = {"seconds": 5.0, "speakers": {"heard": True}, "microphone": None}
 
-    def check(microphone=True):
+    def check(microphone=True, on_progress=None):
         asked.append(microphone)
+        on_progress({"left": 2.0, "levels": {"speakers": -30.0}})
+        while_listening.append(live.read_check())
         return heard
 
     monkeypatch.setattr(live, "check_sound", check)
@@ -1052,14 +1055,19 @@ def test_live_check_says_what_the_devices_give_and_starts_nothing(
     assert answer == {"status": "checked", "session_running": False, **heard}
     assert asked == [False]
     assert live_run == [] and live_windows == []
+    # How it stands while it listens, and then its answer, are also where the
+    # page reads them: "Test the sound" shows the levels moving.
+    assert while_listening == [{"left": 2.0, "levels": {"speakers": -30.0}}]
+    assert live.read_check() == answer
 
-    def no_device(microphone=True):
+    def no_device(microphone=True, on_progress=None):
         raise LiveError("Cannot listen to this computer's speakers: none.")
 
     monkeypatch.setattr(live, "check_sound", no_device)
     code, answer = _call(capsys, "live", "--check")
     assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
     assert "Cannot listen" in answer["message"]
+    assert live.read_check() == {"status": "failed", "message": answer["message"]}
 
 
 def test_live_detach_starts_the_session_apart_and_returns(
@@ -1281,6 +1289,8 @@ def test_live_wait_and_stop_together_and_with_nothing_to_wait_for(capsys, monkey
         ["--mark", "the price", "--pause"],
         ["--pause", "--stop"],
         ["--resume", "--wait"],
+        ["--change-paragraph-pause", "2", "--pause"],
+        ["--change-paragraph-pause", "2", "--stop"],
     ],
 )
 def test_live_does_one_thing_at_a_time(capsys, live_run, argv):
@@ -1325,6 +1335,93 @@ def test_live_pause_resume_and_mark_ask_the_running_session(
     for option in ("--pause", "--resume", "--mark"):
         code, answer = _call(capsys, "live", option)
         assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "not_running")
+
+
+def test_live_change_paragraph_pause_asks_the_running_session(
+    capsys, live_run, monkeypatch
+):
+    import live
+
+    asked = []
+    session = {"state": "running", "paragraph_pause": 2.5}
+    monkeypatch.setattr(live, "read_status", lambda: session)
+    monkeypatch.setattr(
+        live, "set_paragraph_pause", lambda seconds: asked.append(seconds) or True
+    )
+
+    code, answer = _call(capsys, "live", "--change-paragraph-pause", "2.5")
+
+    assert code == cli.EXIT_DONE
+    assert answer == {
+        "status": "changed",
+        "paragraph_pause": 2.5,
+        "session": session,
+        "message": None,
+    }
+    assert asked == [2.5]
+
+    # The session did not say so in the time it was given.
+    monkeypatch.setattr(live, "set_paragraph_pause", lambda seconds: False)
+    code, answer = _call(capsys, "live", "--change-paragraph-pause", "2.5")
+    assert (code, answer["status"]) == (cli.EXIT_DONE, "changed")
+    assert "has not said so yet" in answer["message"]
+
+    monkeypatch.setattr(live, "set_paragraph_pause", lambda seconds: None)
+    code, answer = _call(capsys, "live", "--change-paragraph-pause", "2.5")
+    assert (code, answer["status"]) == (cli.EXIT_NOT_STARTED, "not_running")
+
+    # A pause the app does not take is refused here, before anything is asked.
+    monkeypatch.setattr(
+        live, "set_paragraph_pause", lambda seconds: asked.append(seconds) or True
+    )
+    for wrong in ("0", "0.2", "9", "nan"):
+        code, answer = _call(capsys, "live", f"--change-paragraph-pause={wrong}")
+        assert (code, answer["status"]) == (cli.EXIT_FAILED, "failed")
+        assert "--change-paragraph-pause takes seconds, 0.5 to 5" in answer["message"]
+    assert asked == [2.5]
+    # None of it starts a session.
+    assert live_run == []
+
+
+def test_live_reports_the_pause_a_session_ended_with(capsys, monkeypatch):
+    """It can be changed while the session runs: the answer names the last one."""
+    import live
+
+    def changed_meanwhile(request, stop=None, on_paragraph=None):
+        return live.LiveResult(
+            state=live.STATE_STOPPED,
+            transcript=str(request.transcript),
+            source=request.source,
+            started_at="2026-12-04 23:30:00",
+            paragraph_pause=3.0,
+        )
+
+    monkeypatch.setattr(live, "run", changed_meanwhile)
+
+    code, answer = _call(capsys, "live", "--paragraph-pause", "1.5", "--no-window")
+
+    assert (code, answer["paragraph_pause"]) == (cli.EXIT_DONE, 3.0)
+
+
+def test_live_takes_the_names_of_env_unless_told_otherwise(
+    capsys, live_run, monkeypatch
+):
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
+    config.get_settings.cache_clear()
+    db.init_db()
+    _call(capsys, "live")
+    # What the page's field kept before it went is not read.
+    db.set_preference("live_keywords", "Contoso, Teams")
+    _call(capsys, "live")
+    _call(capsys, "live", "--keyword", "Skopje")
+    _call(capsys, "live", "--no-keywords")
+
+    assert [request.keywords for request in live_run] == [
+        ("Smart Scan",),
+        ("Smart Scan",),
+        ("Skopje",),
+        (),
+    ]
 
 
 def test_live_takes_the_pause_that_ends_a_paragraph_from_the_settings_or_the_option(

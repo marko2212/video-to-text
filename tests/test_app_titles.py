@@ -240,17 +240,7 @@ def test_settings_is_a_tab_with_everything_in_the_open_and_there_is_no_sidebar()
     assert not test.sidebar.children
     # Nothing is folded away, and nothing of it is drawn on another tab.
     assert not settings.expander
-    keys = {
-        "title_mode",
-        "serbian_latin_box",
-        "live_languages",
-        "live_pause_box",
-        "live_quiet_box",
-        "live_delay",
-        "live_who_box",
-        "live_window_box",
-        "clean_temp",
-    }
+    keys = {"title_mode", "serbian_latin_box", "clean_temp"}
     drawn = [
         *settings.radio,
         *settings.checkbox,
@@ -260,6 +250,9 @@ def test_settings_is_a_tab_with_everything_in_the_open_and_there_is_no_sidebar()
         *settings.button,
     ]
     assert keys <= {widget.key for widget in drawn}
+    # The live transcript's are in the Live tab's own Settings box (the
+    # owner, 2026-12-06 evening): one place each.
+    assert not {key for key in (widget.key for widget in drawn) if "live" in key}
     assert not test.exception
 
 

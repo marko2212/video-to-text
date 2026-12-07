@@ -1465,8 +1465,9 @@ log of that night). What follows is why it is the way it is.
   fault:** a loopback device delivers nothing at all while nothing plays, so the words
   are "play something and check again", and only then "it plays through another output
   device". Nothing is sent and no key is needed. The page runs it as a command of its
-  own (`live.check_process`): the capture library is native code, and a fault in it
-  inside the page's process would take the page down. It can run while a session does
+  own (`live.start_check` since noon of 2026-12-06, which does not wait for it; until
+  then `live.check_process`, which did): the capture library is native code, and a
+  fault in it inside the page's process would take the page down. It can run while a session does
   (tried: Windows lets several listen at once). *On this laptop, a quiet room at night:*
   both "not heard", the speakers at no signal and the microphone at −56 dBFS, with the
   two devices named.
@@ -1566,8 +1567,9 @@ log of that night). What follows is why it is the way it is.
   pause, not a joining of finished paragraphs** *(2026-12-06, the owner after
   dictating to it: 1:41 of his speech came out as 13 paragraphs, "everything is a
   new paragraph, and it is not one")*. One second of quiet ended a turn; he stops for
-  longer than that in the middle of a sentence, to think. **Settings, "A paragraph
-  ends after a pause of (seconds)"**, 0.5 to 5 in steps of a half
+  longer than that in the middle of a sentence, to think. **"A paragraph ends after
+  a pause of (seconds)"** (on the Settings tab that morning, on the Live tab since
+  noon: "What is set for one session" below), 0.5 to 5 in steps of a half
   (`LIVE_PARAGRAPH_PAUSE_*` in `config.py`), `LIVE_PARAGRAPH_PAUSE` in `.env`,
   `live --paragraph-pause`; the default stays one second (which value suits him is
   his to try: 1.5 and 2 are the candidates). **Why at the detector** (`PauseDetector(
@@ -1580,7 +1582,12 @@ log of that night). What follows is why it is the way it is.
   moment a paragraph is final. **What it does not change:** once a turn is 15 s long
   it ends at 0.3 s of quiet, and at 30 s wherever it stands (a monologue must go on
   giving final text), and a turn ends where the other side takes over; the help says
-  so. The quiet at the end of each turn is sent, so a longer pause sends a little
+  so. **Since 2026-12-07 a turn that ended by those 15 or 30 s is no longer the end
+  of its paragraph** ("A paragraph ends at the pause…" below): the first whole
+  meeting showed that fluent speech reaches them before any pause, and there the
+  joining of turns that was rejected here for sentences cut at a pause is the lesser
+  evil, because the turn has to end for its text to come at all. The quiet at the
+  end of each turn is sent, so a longer pause sends a little
   more quiet per paragraph and makes fewer paragraphs. A session's status and answer
   carry `paragraph_pause`.
 - **A session can be paused, and a moment of it marked; both are asked through a
@@ -1604,7 +1611,8 @@ log of that night). What follows is why it is the way it is.
   session takes by renaming it first, so a mark made while it reads starts a new
   file): a line of its own in the transcript, `📌 (12:34) Marked.`, with a few words
   beside it from the command line (`live --mark "the price"`, cut to 200 characters);
-  the button on the page and in the window marks without words. **Where a line that
+  the button in the window marks without words (the page had one too until noon of
+  that day: "Mark is not on the Live tab" below). **Where a line that
   is not speech goes:** after every turn that began before it, so a mark made while
   somebody speaks follows what they said even though that text arrives later, and
   before a turn that began after it even when that turn's text is there first
@@ -1647,8 +1655,11 @@ log of that night). What follows is why it is the way it is.
 - **The small window has Pause, Mark and Copy all under its text; the copy goes
   through Windows' clipboard, not Tk's** *(2026-12-06, the owner asked for more
   controls on it, "as in Cluely")*. The three that are reached for in the middle of a
-  call without going to the page; all three are always drawn, so the window keeps its
-  size, and one that has nothing to do just now cannot be pressed. A button says
+  call without going to the page; all of them are always drawn, so the window keeps its
+  size, and one that has nothing to do just now cannot be pressed (since that evening
+  Mark is there only once it is switched on in the Live tab's Settings box: "Mark is
+  not on the Live tab" below; since 2026-12-07 there is a fourth, Show all: "The
+  small window has a frame…" below). A button says
   what it did for two seconds ("Marked", "Copied"). **Copy all through
   `SetClipboardData`** (`live_window.to_clipboard`): *tried 10:15*, with Tk's own
   clipboard the button said "Copied" and the clipboard was empty once the window had
@@ -1669,16 +1680,268 @@ log of that night). What follows is why it is the way it is.
   emptied the languages and changed the delay in the middle of a session to see
   whether it takes the change; it does not)*. The line under its buttons names its
   languages, pause, delay and labels, and says that a change on the Settings tab
-  holds from the next Start. Changing a running session was not built: it would need
-  a second `session.update`, and whether the live model takes one for the languages
-  or the delay has not been tried.
-- **Stop, Pause and Mark are drawn inside the part of the tab that redraws itself**
+  holds from the next Start. Changing a running session's languages or delay was not
+  built: it would need a second `session.update`, and whether the live model takes
+  one has not been tried. (The pause that ends a paragraph can be changed since noon
+  of that day; it needs nothing of OpenAI.)
+- **Stop and Pause are drawn inside the part of the tab that redraws itself**
   *(2026-12-06)*. Stop used to be drawn above it. A pause can be made in the small
   window or by a command, and a button drawn outside would go on saying "Pause" over
-  a paused session until the next full run of the page.
+  a paused session until the next full run of the page. (Mark stood in that row
+  until noon.)
 - **One sign for the app** *(2026-12-06, the owner showed the two)*: the browser's
   tab carries `assets/icon.png`, the picture of the Desktop shortcut, instead of an
   emoji (`APP_ICON_PATH`; a copy without the picture keeps the emoji).
+- **What is set for one session stands on the Live tab, and each setting has one
+  place** *(2026-12-06 noon, the owner after dictating through it for the first time:
+  "can the settings that matter be on the Live tab itself, so that I can click and
+  set them right there", and whether the sidebar should come back beside the Settings
+  tab so that everything is in two places; recommended against two places, built on
+  his "da, kreni")*. A setting drawn twice is two widgets that have to be kept in
+  step by hand (a widget that is not drawn in a run loses its value, which the
+  morning's pass had tripped on), and the sidebar takes the width he had asked back
+  that morning. Of all the live settings only one is touched from session to
+  session: **the pause that ends a paragraph** (dictating wants 2 to 3 s, a meeting
+  about 1). It moved from Settings to the Live tab, beside the names and above the
+  microphone's box. The languages, the model's delay, the labels, the quiet minutes
+  and the small window stay on Settings: set once. The tab's line of what is set no
+  longer names the pause, whose field is right there. *(That evening the set-once
+  settings moved into the Live tab's own Settings box: the next entry.)*
+- **The live settings are one box on the Live tab, closed until opened** *(2026-12-06
+  17:37, the owner: "a folding box called Settings on the Live tab, where I set
+  everything and close it, and such boxes on every tab with that tab's own
+  settings?"; recommended at 17:53 for the Live tab only, built on his "da, kreni" at
+  18:02)*. Still one place a setting: the block left the Settings tab, which keeps
+  what holds for the whole app (the key, the AI title, Latin script, the working
+  files; Latin script moved to the right column, so that the two columns are even).
+  **First on the tab, under its heading, in the same place idle and running**, and so
+  drawn before anything on the tab that starts the page anew (Start, Stop, the sound
+  test): its widgets are drawn in every run. `st.expander(..., key="live_settings")`
+  with the default `on_change="ignore"`: the widgets of a closed box still run (their
+  values are kept), and the browser keeps it open or closed through the reruns, seen
+  on a copy through a change, a session that started and ran, and Stop. The loop that
+  keeps `_LIVE_WIDGET_KEYS` alive runs before the box: Streamlit refuses a key that is
+  assigned after its widget is drawn. **Outside the box** only what is touched from one
+  session to the next: the pause that ends a paragraph (a running session takes it)
+  and the microphone. **The names' field went into the box, and its switch went**: in
+  a closed box nothing is in sight, so there is nothing left to hide (next entry).
+  **Not on the other tabs:** Transcribe has its choices in its own steps already, and
+  History has none. **Since 18:39 of that day everything is in the box** *(the owner
+  at 18:28, of the pause and the microphone: "move this up into the settings"; and of
+  the three sentences over Start: "too much, maybe one or two short sentences")*: the
+  pause and the microphone's box went in too, so the form over Start is one short
+  line ("Writes down a call as it happens, from the speakers and the microphone."),
+  the line of what is set (which names the pause again, as its field is no longer
+  beside it), the cost, and Start with Test the sound. The pause is changed in the box
+  while a session runs as well: the box stands over the running session and its
+  callback asks the session as before; the running view no longer draws the pause
+  beside its lines (one place). The microphone stays a choice of this page only (on
+  until switched off, until the page is opened anew; `--no-microphone` for the
+  command line): it was not kept before either, and the help says so.
+- **The names for the model are kept, and their field can be hidden** *(2026-12-06
+  noon, the owner: "what is this for? it looks of little use, I do not know what it
+  is for"; and while it was being built: "make it an option that can be switched off
+  so that it is not seen")*. The field's words went to the model as `keywords` and
+  were kept only while the page was open, so they were to be typed before every
+  meeting, and neither its label nor anything beside it said what they do. Now it is
+  called **Names and terms to write correctly**, its help says what the model does
+  with them, and what is typed is kept like a setting (the `live_keywords`
+  preference, stored on change). `live.chosen_settings().keywords`: what was typed on
+  the page (an emptied field is a choice too), else `LIVE_KEYWORDS`; the command line
+  takes the same when no `--keyword` is given. **Offer names and terms on the Live
+  tab** on Settings (`live_keywords_shown`): switched off, the field is not drawn and
+  **no names are given to the model**, by the page and by the command line alike
+  (`--keyword` still wins): a field out of sight that went on sending what was once
+  typed into it would be a surprise. **Not measured:** how much the names help on his
+  speech. **Hidden until asked for** *(2026-12-06 17:37, the owner: "make it off by
+  default"; he had already switched it off himself)*: a `live_keywords_shown` that
+  was never stored means hidden, unless `LIVE_KEYWORDS` names some (whoever put names
+  into `.env` wants them, and a hidden field would drop them without a word). His
+  stored choice was `off` already, so nothing changed for him. **The switch is gone
+  since 18:18 of that day** (previous entry): the field is in the Live tab's Settings
+  box, closed until opened, and what is typed there is always given (`--no-keywords`
+  still gives none for one session). A stored `live_keywords_shown` is no longer
+  read; his was `off`, with no names kept and none in `.env`, so still none are given.
+  **The field is gone from the page since 18:39 of that day** *(the owner at 18:28,
+  with a picture of it: "hide it completely, I do not need it")*: names come from
+  `LIVE_KEYWORDS` or `--keyword` only, and a stored `live_keywords` is no longer read
+  either, by the page or the command line (names out of sight must not go on being
+  sent; his was not stored). `--keyword`'s help says `default: LIVE_KEYWORDS`. Brought
+  back, it would be a field in the Live tab's Settings box. **Filled since 2026-12-07
+  evening** *(the owner, after his first whole meeting: "maybe the words are useful
+  after all… fill them in yourself from the mistakes of this recording")*: his `.env`
+  now carries seventeen in `LIVE_KEYWORDS` (thirteen first names, four systems),
+  written by a script that shows nothing else of the file. Which names: the words the
+  meeting's transcript writes with a capital letter, grouped by like spelling; how
+  they are spelled: as his project documents spell them (counted there, not guessed
+  from the sound). No names are written in this repo (it is public; `.env` is not in
+  it). The code did not change: the function was never taken out, only its field. A
+  page that is already running keeps the settings it read when it started, so the
+  names reach sessions started from the page **after the app is started anew**; the
+  command line reads them at once. Still **not measured** how much they help.
+- **The pause that ends a paragraph can be changed while a session runs; nothing
+  else can** *(2026-12-06 noon, the owner asked whether settings could be changed
+  during a session)*. It is the one setting whose effect is seen only while the
+  session listens (every sentence a paragraph of its own), and the one that needs
+  nothing of OpenAI. Asked like Pause and Mark, through a file:
+  `live.request_paragraph_pause` writes the seconds into `paragraph` in the state
+  folder, in one step; the session takes it at its next look
+  (`_Runner.take_changes`: renamed first, read, removed, as marks are; a value the
+  app does not take is passed over), sets the detector's pause
+  (`PauseDetector.set_pause`; the turn that is open is judged by it too) and says
+  its status at once. `paragraph_pause` in the status is the one in force, and a
+  session's answer names the one it ended with (`LiveResult.paragraph_pause`). On
+  the page the same field (`live_pause_box`) stands in the start form and beside the
+  session that runs; a change is stored as the preference and asked of the session.
+  `live --change-paragraph-pause SECONDS` answers `changed` once the status agrees
+  (up to three seconds, like `--pause`). **A separate option, not `--paragraph-pause`
+  given again:** that one starts a session, and whether a command starts one or
+  changes one must not depend on whether one happens to run. **Not built:** names,
+  languages or delay changed mid-session (a second `session.update`, not tried on
+  the live model; a reconnect would do it at the cost of a second's gap), and the
+  microphone switched on or off (a device opened mid-session; Pause covers most of
+  that need).
+- **How loud each side is: in the status, on the tab, in the small window**
+  *(2026-12-06 noon, the owner asked whether the sound test is needed at all, and
+  for "something that moves with the loudness")*. A session that listened to the
+  wrong device showed only as a transcript that stayed empty, which is why the test
+  existed. A session's status now carries `levels`: each device's loudest tenth of a
+  second since the status before, in dBFS, under `speakers` and `microphone`
+  (`recording` for `--from-file`); null for a device is no sound at all (a loopback
+  device while nothing plays), and the whole is null while the session does not
+  listen: connecting, paused, over. `live.level_share` puts a level on a bar
+  (−60 dBFS empty, −10 full: `LIVE_LEVEL_FLOOR_DBFS`, `LIVE_LEVEL_FULL_DBFS`) and
+  `live.level_loud` says whether it counts as speech (the detector's fixed level,
+  −44 dBFS; the room's own level, which the detector also weighs, is left out of
+  it). The tab draws two bars under "Listening since …" (grey under the level of
+  speech, green from it on); the small window draws "Them" and "Me" above its small
+  buttons, which makes it 22 px higher (400×157 where it was 400×135). **Once a
+  second, with the status:** enough to see that a side arrives, and no extra work
+  through a meeting of hours. **The bars are a component of the page's own**
+  (`_level_meter`, as "Copy all" is): its script keeps the bars and only moves
+  them, so they glide (a CSS transition) instead of being drawn anew at every look.
+  *Measured in the browser, 12:07 and 12:08:* the same bar nodes across 30 looks of
+  a test and 16 of a session. *On this laptop, a quiet room:* the speakers at no
+  signal, the microphone between −90 and −57 dBFS.
+- **"Test the sound" is not waited for: its bars move and its seconds count down**
+  *(2026-12-06 noon, the owner: "while it lasts the button itself could tick 5, 4, 3,
+  2, 1 … and something should be seen to move")*. One answer after five silent
+  seconds had read as "the test does not work" that morning. The page now starts the
+  check (`live.start_check`: `cli.py live --check` as a process of its own, as
+  before, but not waited for) and a part of the tab redraws itself every quarter of
+  a second while one runs (`_live_check_view`, a fragment given `run_every` only
+  then) with what the check writes into `temp/live/check.json`: the seconds left and
+  each device's level in that piece of sound (`check_sound(on_progress=…)`, a piece
+  being a fifth of a second), and at its end its answer, which takes the bars'
+  place. For about two seconds the check is still opening the devices: the line says
+  so, and asks for speech only once it listens. Start and Test are locked meanwhile.
+  A check that ends without an answer, or outlasts its time, is said to have failed
+  and is ended (`live.check_answer`). **The seconds are counted beside the button,
+  not on it:** a Streamlit button cannot change its label while its own click is
+  being handled, and a button whose label changes is another widget. **The test
+  stays, as a button:** it is what works before a call and without a key; with the
+  bars in a running session it is no longer the only way to see that both sides
+  arrive.
+- **Mark is not on the Live tab** *(2026-12-06 noon, the owner: "do you really think
+  Mark is useful, or should I throw it out?")*. The least proven part of the
+  morning's pass: whoever reads the transcript afterwards finds what mattered without
+  marks. It stays where it is in reach during a call, the small window, and as
+  `live --mark` (the only one that carries words). **If he has not pressed it after
+  a few real calls, it goes from the window as well.** *(2026-12-06 17:37, the owner,
+  with a picture of the small window: "give me an option in Settings to switch this
+  off too"; read as Mark, the one thing in the window the noon reply had left open.)*
+  **Mark button in the small window** on Settings (since 18:18 in the Live tab's
+  Settings box; `live_window_mark`). **Off unless it is switched on** *(18:58, the
+  owner, with a picture of that switch: "this should be unticked by default"; from
+  17:47 to then it was on until switched off)*: Mark is there only once `on` is
+  stored, so nothing stored, anything else stored, or a choice that cannot be read
+  all mean no Mark. The window reads it when it opens (`live_window.has_mark`) and
+  without it draws Pause, Copy all and (since 2026-12-07) Show all; it keeps its
+  size, as the line of text sets its width. A running session's window keeps what it
+  opened with. `live
+  --mark` marks either way. A switch instead of taking Mark out: whether he presses
+  it is still not known, and off by default he meets it only by asking for it.
+- **A paragraph ends at the pause, not where a turn was cut for its length**
+  *(2026-12-07, after the first whole meeting; the owner's "da, kreni" of 12:03 to
+  the recommendation of 11:17)*. *What was seen:* in 42:51 of a team call, 139 of 185
+  paragraphs ended inside a sentence and the next began with a capital letter; 87 of
+  them were 15 to 19 s long. People in a meeting do not stop for a second, so a turn
+  reached `LIVE_SOFT_TURN_SECONDS` and ended at the first 300 ms of quiet; the pause
+  that is set (he raised it from 1.5 to 2 s in the middle of that call) decided
+  almost nothing. *What stays:* the turns. A turn is still closed at 15 s on a short
+  quiet and at 30 s wherever it stands, because its final text is asked for only
+  then, and nobody should wait a minute for it. *What changed:* the cutter says why a
+  turn ended (`Step.cut`: by its length, with less quiet than the pause that is set),
+  and the writer (`LiveTranscript._say`, `_go_on`) lets the next turn of the same
+  side continue the paragraph when the turn before was cut and the new one began
+  before that pause had passed. So a paragraph ends at the pause, or where the other
+  side takes over. **Somebody who never stops** would get one paragraph for ten
+  minutes: once a paragraph is `LIVE_PARAGRAPH_SOFT_SECONDS` (30) long it ends where
+  a sentence does, which is before the next turn when the text so far ends one, else
+  at the first `.`, `?` or `!` followed by a capital letter inside that turn's text
+  (`sentence_break`; the rest of the text begins the next paragraph, at a time
+  reckoned from how far into the text it stands, since the model gives no time per
+  word); at `LIVE_PARAGRAPH_MAX_SECONDS` (90) it ends wherever a turn does (speech
+  that comes without full stops). `Dr.`, `U.S.` and a single letter with a full stop
+  are not ends (`LIVE_SENTENCE_ABBREVIATIONS`). The writer has to know the pause that
+  is set: `LiveTranscript.pause`, given at the start and whenever a running session
+  takes a new one. *Left as the model writes it:* every turn begins with a capital
+  letter, also where its sentence goes on ("…may have Inventory on both sides"); the
+  model also leaves the full stop out at the end of many turns, so "does not end in a
+  full stop" is no proof that a sentence goes on, and lowering the capital would be
+  wrong as often as right. *Rejected:* a longer turn (the final text would come
+  later, and a turn would still end inside a sentence); cutting at a longer quiet
+  once a turn is long (it only moves the place). *Estimated on that meeting* (its
+  paragraphs fed through the new writer, each taken for cut when the same side's
+  next paragraph began 15 s or more after it, which over-counts a little): 113
+  paragraphs instead of 185, 61 % ending where a sentence does instead of 25 %, the
+  longest a minute. **Not seen yet: a real call cut this way.**
+- **The small window has a frame, opens to the whole transcript, and is hidden and
+  shown with a shortcut; its absence from screen captures is a switch**
+  *(2026-12-07, the owner after that meeting: "this small thing at the side is
+  excellent, I need not be on the browser"; "da, kreni" at 12:03)*.
+  **The frame:** one pixel of a lighter grey (`highlightthickness`), because on a
+  dark background the window's own dark grey drowned.
+  **Show all** (candidate B1 of 2026-12-06, without its preset questions): a part
+  under the window's lines with the whole transcript, read from the session's file,
+  the times faint and `Me:` / `Them:` / `Both:` in three colours (`styled`), the
+  words of an open turn last and fainter. Only what the file has gained is added
+  (`grown`), so a selection and the place scrolled to stay, and the end is followed
+  for as long as the text stands at it. Whether it is open is kept
+  (`live_window_open`); opened at the bottom of the screen the window moves up and
+  comes back down when it is shut. **Three things Tk does not do for a window that
+  never has the keyboard**, each found by trying: a selection is not drawn without
+  `inactiveselectbackground`; Ctrl+C never reaches it, so **Copy all says Copy part**
+  while something is selected and copies that (through Windows' clipboard, as
+  before); and the mouse wheel is dropped (Tk 8.6 hands the wheel to the widget that
+  has the keyboard: a wheel message sent to the text changed nothing), so the text's
+  window procedure is wrapped (`watch_the_wheel`), the turns are only counted there
+  and acted on at the next look, 50 ms later, because Tk must not be called from
+  inside Windows' delivery of a message. Windows' own scrollbar is white; the one
+  drawn is ttk's in the window's colours.
+  **The shortcut** (`hotkey.py`: read and written as text, no Windows in it;
+  `live_window.Shortcut`: `RegisterHotKey` in a thread of its own, which only counts
+  the presses): `Ctrl+Shift+Space` unless Settings names another or none. Not
+  Cluely's `Ctrl+\` (editors split their view with it) and not Ctrl+Alt with a
+  letter (that is AltGr, which types `\`, `@`, `[` on a Serbian keyboard); a letter
+  without Ctrl, Alt or Win is refused, as it would be taken from every program.
+  With a shortcut that Windows took, ✕ hides the window instead of ending its
+  process, so that it can come back; a session that ends by itself or fails shows a
+  hidden window again, because that end is news. A new shortcut holds from the next
+  session on (it is registered when the window opens).
+  **The capture switch** (`live_window_private`, on unless switched off): the window
+  was always left out of screenshots and screen sharing (`WDA_EXCLUDEFROMCAPTURE`),
+  which he met as "a screenshot does not catch it". It stays the default, since the
+  words of the meeting are in it; the switch is for taking a picture of it, and the
+  window asks at every look, so it holds within a second for one that is already
+  there. A choice that cannot be read means left out.
+  **Not built, on purpose** (§5, the questions of 2026-12-07): a question box in the
+  window (Claude Code reading the growing file answers better and at no API cost,
+  as he found during that meeting); his Claude session's token in the app
+  (Anthropic's terms keep a subscription's login to Claude Code and its own
+  applications; what is documented is running `claude -p`); LiteLLM (two small
+  requests do not need it, and its PyPI package carried a credential stealer twice
+  in 2026); editing the key on the page.
 
 ### UI / flow
 - **Delete stands in the row with an entry's downloads, last** *(2026-12-06, the
@@ -2233,7 +2496,8 @@ log of that night). What follows is why it is the way it is.
   Settings), the model's delay and the labels for who speaks in Settings in the
   sidebar, read by the command line too; each paragraph marked `Me:` or `Them:` from
   which device was loud, and ended where the other side takes over (§3 Live transcript;
-  the labels have not run on a real call yet). Since the night of 2026-12-05 a session
+  the labels first ran on a real call on 2026-12-07 and held: §5, "Seen on
+  2026-12-07"). Since the night of 2026-12-05 a session
   can be left to itself and to Claude: it ends after ten minutes without speech, a
   small window on top of the others shows that it listens and has Stop, `live
   --detach` starts it as a process of its own and `live --wait` returns when it is
@@ -2245,11 +2509,30 @@ log of that night). What follows is why it is the way it is.
   a moment of it marked (tab, small window, `live --pause` / `--resume` / `--mark`);
   the small window has Pause, Mark and Copy all; the sound check answers device by
   device; `rename` takes a live transcript's entry; the last session is one closed
-  line when the page is opened anew
+  line when the page is opened anew. At noon of that day: two bars show how loud the
+  speakers and the microphone are (on the tab while a session listens, in the small
+  window, and in **Test the sound**, which now moves and counts its seconds down);
+  the pause that ends a paragraph is set on the Live tab and can be changed while a
+  session runs (`live --change-paragraph-pause`); the names for the model are kept
+  from session to session and their field can be hidden; Mark is in the small window
+  and on the command line only. That evening: every live setting is in the Live tab's
+  own **Settings** box, first on the tab and closed until opened, the pause (changed
+  there while a session runs too) and the microphone included, with a switch that
+  puts Mark in the small window (off unless it is switched on); the page has no field
+  for names any more (`LIVE_KEYWORDS`, `--keyword`), and the form over Start opens
+  with one short line. **Since 2026-12-07** (the day of the first whole meeting on
+  it, 42:51): a paragraph ends at the pause that is set or where the other side
+  takes over, not where a turn was cut for its length, and one that goes on ends
+  where a sentence does from 30 s on; the small window has a thin frame, opens to
+  the whole transcript (**Show all**: the sides in colours, the wheel, a selected
+  part copied with **Copy part**), is hidden and shown with a shortcut
+  (`Ctrl+Shift+Space` unless Settings names another), and its absence from
+  screenshots and screen sharing is a switch in the Live tab's Settings box.
 - **Settings on a tab of their own** *(2026-12-06)*: Transcribe, Live, History,
   Settings; no sidebar. The key, the AI title, Serbian in Latin script (a switch
-  there now, before `SERBIAN_LATIN`), the live transcript's settings in the open,
-  the working files. The browser's tab carries the shortcut's icon
+  there now, before `SERBIAN_LATIN`) and the working files: what holds for the whole
+  app (the live transcript's settings were there too until that evening, and are now
+  in the Live tab's own Settings box). The browser's tab carries the shortcut's icon
 - Upload **video** (16 formats) and **audio** (11 formats, incl. AMR); video audio is extracted automatically
 - **Or pick a recording from a folder on this computer** — read in place, no upload, no
   copy; for large files that an upload cannot hold in memory *(2026-09-29)*; found with
@@ -2448,6 +2731,104 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ### Waiting for the owner
 **Next step: the owner tries the live checks below** (the app is in daily use since
 2026-10-05, and the one-day cleanup is verified).
+- [ ] **Questions of 2026-12-07 (his message of 11:09, after the first whole meeting
+      on the live transcript), answered with a recommendation each; 1, 3, 4 and 5
+      built the same day on his "da, kreni" of 12:03** (in his checkout at 12:36; §3,
+      "A paragraph ends at the pause…" and "The small window has a frame…"; journal
+      2026-12-07 (part 2)). 2 needed nothing. **Still open: 9** (the names: he says
+      them, Claude writes them). 6, 7 and 8 were "not now", and nothing of them is
+      built. **For him to look at on the next call:** the paragraphs (do they end
+      where a sentence does; is one that runs to a minute too long to read); the
+      wheel and the scrollbar in the opened text with a real mouse; the shortcut with
+      real keys, in Teams; whether the others see the window when he shares his
+      screen.
+      What the meeting showed is in "The first real use of the live transcript" below
+      ("Seen on 2026-12-07"). What was recommended, in the order it was to be built:
+      1. *"How were the paragraphs and sentences made, does it make sense?"* Three
+         paragraphs in four end inside a sentence, because fluent speech reaches
+         `LIVE_SOFT_TURN_SECONDS` before any pause that is set. Recommended: the turns
+         stay as they are (their final text keeps coming every 15 s or so), and **a
+         turn that ended by its length, not by the pause, continues the paragraph**
+         when the same side goes on; a paragraph then ends at the pause that is set,
+         where the other side takes over, or, for somebody who speaks without a
+         pause, at the first turn that ends in `.`, `?` or `!` once the paragraph is
+         some 30 to 45 s long. The cutter has to say why a turn ended (`Step`); the
+         writer already continues a paragraph for the turns of a word or two. Open at
+         the build: the model begins every turn with a capital letter, also inside a
+         sentence.
+      2. *"I changed the pause from 1.5 to 2 s during the meeting: did it count, can it
+         be made to?"* It did count (10:36:11 in the session's log) and nothing is to
+         be built; it showed almost nothing only because of 1. With 1 built, the pause
+         is what ends a paragraph.
+      3. *"A light frame around the small window, so that it does not drown on a dark
+         background?"* Yes: one pixel of a lighter grey around it.
+      4. *"A screenshot does not catch the window: did you do that, is it Cluely's
+         feature, can it be switched and given a shortcut?"* Yes, on purpose
+         (`WDA_EXCLUDEFROMCAPTURE`: screenshots, recordings and screen sharing leave
+         it out). Cluely's name for it is "Make invisible" (an eye on its bar or in
+         its settings, off until switched on, in its dearest plan only); "detached /
+         attached" is not in Cluely's guide. Recommended: a switch in the Live tab's
+         Settings box, on by default, for when he wants the window in a screenshot;
+         and one shortcut that works from any program to hide and show the window
+         (Cluely's is Ctrl+\, which VS Code uses: the key is to be chosen with him).
+      5. *"A button on the window that opens more: the whole talk, who said what and
+         when, text that can be selected; nearly everything the Live tab shows."*
+         Yes, and the most useful of these: a button that opens a taller part under
+         the window's lines with the whole transcript, which follows the newest text
+         until it is scrolled, can be selected and copied, shows `Me:` and `Them:` in
+         two colours, and is left out of screen captures like the rest; whether it is
+         open is kept. (Candidate B1 of 2026-12-06, without its preset questions.)
+         The settings stay on the page: they are changed rarely.
+      6. *"A question box in the window too? It spends the API on a model that answers
+         less well; Claude Code in another session read the transcript and answered
+         well."* Not now: what he found is the better way (the transcript is a file,
+         Claude Code reads it with the project around it and without the API's
+         cost). The page keeps its box for when Claude Code is not open.
+      7. *"Give the app my Claude session's token as well, for titles and thinking; and
+         other lasting tokens, ChatGPT's too, all through LiteLLM, as an option?"*
+         Not the token: Anthropic's page on Claude Code says the subscription's login
+         is for Claude Code and Anthropic's own applications, and that session tokens
+         are not to be collected or stored by other programs; what is documented is a
+         program running the `claude` command itself (`claude -p`), which uses its
+         own login, so the app never holds the token. Recommended: nothing for
+         "thinking" (6), and for the title, only if he wants it, a choice "by Claude"
+         that runs `claude -p` without tools. Not LiteLLM now: two small requests do
+         not need it, and its PyPI package carried a credential stealer twice in 2026
+         (March and October), which weighs most for a program that would hold every
+         key he has. Another provider later: a small choice of our own.
+      8. *"The key says 'Loaded from .env': if I type it into the app instead, is it
+         written to `.env`; should it be editable here, never shown?"* Today a key
+         typed on the page is kept for that browser session only and never written
+         anywhere (a live session started then gets it handed over); with a key in
+         `.env` the page shows no field at all. Recommended: not now, his key is in
+         `.env` and works; worth building (Replace and Remove, the key never shown,
+         written to `.env`) when somebody else is to use the app.
+      9. *From the meeting itself, not asked:* the names of people and systems are
+         where the text was weakest; a list in `LIVE_KEYWORDS` (he says the names,
+         Claude writes them) is the free fix, for meetings with the same people.
+         **Done 2026-12-07 evening**, the other way round at his word: Claude took the
+         names from the meeting's own mistakes and wrote seventeen into his `.env`
+         (§3, "The names for the model…"). To look at on the next call: whether the
+         colleague whose name came out six ways is now written one way.
+     10. *(20:11, with three pictures of one dictated sentence in the Claude app:
+         wrong words, then a few Cyrillic ones, then the right sentence)* *"How does
+         the dictation in Claude Code put it right so fast; from the history of my
+         speech? Research it and maybe we build it here."* Documented for the command
+         line's `/voice` only (code.claude.com/docs/en/voice-dictation): the sound is
+         streamed to Anthropic, the text shown while speaking is provisional until the
+         transcript is final, the hints are coding words plus the project's and the
+         branch's name, the language is one setting and Serbian is not among the
+         twenty listed. Nothing says a history of the user's speech or a second pass
+         by a language model is used; the microphone of the desktop app is not
+         documented at all. So what he saw is a streaming recogniser changing its
+         first guess as more of the sentence arrives (read from the pictures, not
+         documented). **Nothing to build:** the live transcript already works that
+         way inside a turn (the words of a turn are shown as they arrive and replaced
+         by the turn's finished text), and its "hints" are these names. What it does not
+         have is memory from one turn to the next, which is why one name came out six
+         ways; the names are the fix for that. A language model rewriting each
+         paragraph is not recommended: it costs tokens on every paragraph and can
+         change what was said.
 - [x] **Questions of 2026-12-06 (his message of 08:54 and one sent at 09:01 while
       the work ran), answered with a recommendation each, and built later that
       morning on his word** ("kreni ovo da ispravljaš i radiš … uradi i sve ostalo",
@@ -2703,6 +3084,33 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       does), and **Copy all** from the window pasted into another program; **Test the
       sound** with a call playing and himself speaking (two green lines); the Latin
       switch on a meeting with Macedonian in it, before he leaves it on.
+      **Seen on 2026-12-07, the first whole meeting** (10:16 to 10:59, a team call in
+      English, a USB headset, from the page with the small window; read at his word
+      from the session's transcript and log, counts only here): 42:51 long, 40.9
+      minutes sent (about $0.70), 185 paragraphs (151 `Them:`, 31 `Me:`, 3 `Both:`), no
+      `⚠️` line, no reconnect. **The labels held:** what he said is under `Me:`, the
+      others under `Them:`, and the three `Both:` are words said at once; a short answer
+      of the other side sometimes rides at the end of a paragraph ("… Yep"). **`Them:`
+      is everybody else:** a paragraph often holds two people, a question and its
+      answer, because only the two devices are told apart. **Three paragraphs in four
+      end in the middle of a sentence** (139 of 185 without `.`, `?` or `!`; the next
+      one begins with a capital letter), and the time from one paragraph to the next
+      is 15 to 19 s for 87 of them (median 16 s): people in a meeting do not stop for a
+      second or more, so a turn ends at `LIVE_SOFT_TURN_SECONDS` (15 s) on the first
+      300 ms of quiet, not at the pause that is set. **So the pause he changed did
+      almost nothing here:** he raised it from 1.5 to 2 s in the box at 10:36:11, the
+      session took it ("a paragraph now ends after 2 s of quiet" in its log), and the
+      others' paragraphs have the same median before and after (16 s, 33 words).
+      Names of people and systems came out in several spellings (no names were given:
+      `LIVE_KEYWORDS` is empty); two paragraphs carry a few Cyrillic letters and one a
+      Serbian word, in English speech, with `sr, en, mk` named; six have a doubled space
+      or a space before a mark (cause not looked for yet); 13 are one or two words. The
+      small window: used through the whole call and praised ("I need not be on the
+      browser"); a screenshot of his own leaves it out, as built; sharing the screen in
+      Teams was not tried. Claude Code in another session read the growing transcript
+      and answered from it, which he found better than the page's own question box.
+      What is recommended from this is in "Waiting for the owner", the questions of
+      2026-12-07.
       1. Nothing to set for the languages: his Settings hold `sr, en, mk` (since
          2026-12-06 they are his own stored choice, no longer the app's default; a page
          left open from before that morning shows the field empty until it is loaded
@@ -3082,6 +3490,92 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       run that Start interrupts leaves its start form under the running view's row
       of buttons, so the tests draw the page once more after Start (`_start` in
       `tests/test_app_live.py`): a browser does not show that.
+- [ ] **Rough edges of what was built at noon of 2026-12-06** (the levels, the pause
+      changed while a session runs, the names kept and hidden, the test of the sound
+      that moves): **none of it has run on a real call or with a real key**: the
+      sessions of the trial ran on a pretend connection, and the bars were seen on
+      this laptop's own devices in a quiet room (the microphone's bar moved, the
+      speakers' stayed empty because nothing was played); a level in a session is
+      the loudest moment of the last second, so its bar moves once a second, while
+      the test's moves five times a second; the bar's colour goes by the fixed level
+      of speech, not by the room's own level, which the detector also weighs: in a
+      loud room a bar can be green for sound the session does not take for speech;
+      the start form does not notice a session that was started elsewhere (a
+      command, Claude) until the page is drawn anew, as before this pass; changing a
+      running session's names, languages or delay is not built; **Test the sound**
+      is still a button beside Start (it could become a small link now that a
+      running session shows the same bars: the owner's to say); how much the names
+      help has not been measured (the page has no field for them since 18:39 of
+      that day: `LIVE_KEYWORDS` or `--keyword` only); Mark is in the small window only,
+      and since that evening only once it is switched on in that box (off by
+      default), and goes for good if it is not used on the next real calls; the
+      small window is 22 px
+      higher than it was; the README's pictures are older still (see the item
+      above).
+- [x] **A folding settings box on the Live tab** (the owner, 2026-12-06 17:37: "a
+      folding box called Settings on the Live tab, where I set everything and close
+      it, and such boxes on every tab with that tab's own settings?"). **Built at
+      18:18 on his "da, kreni" of 18:02** (§3, "The live settings are one box on the
+      Live tab"; journal 2026-12-06 (part 5)), as recommended but for one thing: the
+      box stands first on the tab, not under Start, so that it is in the same place
+      idle and running and is drawn before anything that starts the page anew. What
+      was recommended at 17:53: yes on the Live tab, as the **one** place of the live
+      settings (the block leaves the Settings tab, which keeps what holds for the
+      whole app: the key, the AI title, Latin script, the working files); closed by
+      default, under Start, outside the part that redraws itself, given a `key`
+      (Streamlit 1.56's `st.expander` takes one, so whether it is open is kept by
+      the key; widgets in a closed one are still drawn, so their values are
+      kept). The names' field and the Mark switch go into it, and the switch
+      that hides the names is then no longer needed. The pause stays in the open
+      (it is changed while a session runs); while a session runs the box says that
+      a change holds from the next Start. Not on the other tabs: Transcribe has its
+      choices in the open already, History has none. Nothing to add to the tab's
+      face now that the names are hidden.
+- [x] **Questions of 2026-12-06, 11:10** (his message after the commit; answered
+      with recommendations at 11:15, and **built at noon on his "da, kreni"**, with
+      one thing he added while it was being built, the switch that hides the names'
+      field: §3, from "What is set for one session stands on the Live tab" on;
+      journal 2026-12-06 (part 3). Left as recommended and not built: the quiet
+      minutes changed mid-session (they stay on Settings), the test as a link. What
+      follows is the record of what was asked and recommended).
+      He asked them after dictating through the live transcript for the first
+      time: every sentence came out as its own paragraph, 2 to 5 seconds apart, in
+      Cyrillic (the Latin switch is off). His saved pause stood at 1.5 s at 11:14
+      (he had raised it from 1 s himself); which of the two that dictation ran with
+      is not known.
+      (1) *What is "Names and terms to recognise" for?* It is sent to the live model
+      as `keywords` when the session starts, so that names are written right; the
+      page keeps it only while it is open (`LIVE_KEYWORDS` in `.env` is its other
+      source), and its effect on his speech has not been measured. Recommended:
+      keep it, remember it like the other settings, say on the page what it does.
+      (2) *Is Mark worth keeping?* The least proven part: Claude finds what matters
+      in a transcript without it. Recommended: off the Live tab, left in the small
+      window and as `live --mark`; out altogether if he has not pressed it after a
+      few real calls.
+      (3) *Settings in two places, the sidebar back beside the tab?* Recommended
+      against (two widgets for one setting have to be kept in step by hand, and the
+      sidebar takes the width he asked back that morning). What he wants is to set
+      things where he starts: of all the settings only the pause that ends a
+      paragraph is changed from session to session (dictation against a meeting),
+      so that one moves to the Live tab, beside the names and the microphone; the
+      rest stays on Settings.
+      (4) *Can settings be changed while a session runs?* Not now: everything is
+      read at Start. The pause and the quiet minutes could be read by the session
+      the way Pause and Mark are (a file in `temp/live`); names, languages and
+      delay would need the session's settings sent to OpenAI again, which has not
+      been tried on the live model; the microphone means opening a device
+      mid-session. Recommended: the pause first, names later if missed.
+      (5) *The sound test: a countdown on its button, a level that moves, or no
+      test at all?* A running session shows no level either (`_Runner.status` has
+      none). Recommended: one level indicator (speakers, microphone), shown in the
+      running session and in the test; the test then counts its seconds down
+      beside the button (it has to stop being one blocking call for that); with
+      levels in the session the test is needed only before a call or without a
+      key, and can become a small link.
+      (6) *What is ffmpeg for in the live transcript?* Nothing, with the speakers
+      and the microphone: the sound comes from Windows as raw samples. Only
+      `live --from-file` (a recording played as if it were a meeting) uses it; the
+      red line about a missing ffmpeg is drawn above all the tabs.
 - [ ] **Live transcript, what was left out on purpose** (2026-12-04; research §11 to §13):
       a second engine behind the same capture (Soniox: $0.12 an hour, Serbian and
       Macedonian listed, speaker labels) and the comparison of engines on the owner's own
@@ -3152,6 +3646,428 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ---
 
 ## 6. Journal
+
+### 2026-12-07 (part 3) — Names for the model, taken from the meeting's own mistakes; how Claude's dictation puts itself right; the commit
+
+Personal laptop, from 20:11. The owner, after compacting the session: maybe the
+names are useful after all, fill them in yourself from the mistakes of this
+morning's meeting; how does the dictation in Claude Code correct itself, research it
+and maybe build it here; "what is `LIVE_KEYWORDS`, is it what I was talking about,
+that we took out earlier"; "komituj sve".
+
+- **`LIVE_KEYWORDS` is that function** (§3, "The names for the model…"): on
+  2026-12-06 its field left the page at his word, the function stayed (`.env`,
+  `--keyword`). No code changed today for it.
+- **The names** (read-only, counts and candidates only): the words the meeting's
+  transcript writes with a capital letter more often than without, grouped by like
+  spelling. One colleague's name is there ten times in six spellings and never
+  right; another's in three; a system's name once as an English possessive; the
+  owner's own name seven times in two English forms. Spellings were taken from his
+  project documents (how often each form is written there), not from the sound.
+  Seventeen written into `LIVE_KEYWORDS` in his `.env` by a script that prints only
+  that no such line was there, the line counts (17 to 18) and that every other line
+  is unchanged. Checked with the app's own code on scratch data folders: a session
+  started now would send seventeen. `.env` is ignored by git; no name is in the repo.
+- **For him to do once:** start the app anew. The page that is running read `.env`
+  when it started (`get_settings` is cached), so sessions started from it still go
+  without names until then. Not done for him: his page was open on port 8501.
+- **The dictation** (§5, the questions of 2026-12-07, 10): documented for `/voice`
+  only; provisional text until the transcript is final, hints from the project's and
+  the branch's name, Serbian not among the languages listed; no history of his
+  speech, no second pass documented; the desktop app's microphone is not documented.
+  Recommended: nothing to build, for the reasons there.
+- **Committed** at his word, with the work of 2026-12-06 evening and of today (17
+  files since `ebc2e74`). **Not pushed:** his word was to commit, and `ebc2e74` of
+  2026-12-06 is not pushed either; the push waits for his word. Before it: `ruff check`, `ruff format --check`
+  and the tests, with and without ffmpeg, on scratch data folders.
+- **Kept outside the repo** (`research_notes\Live review 2026-12-05\`, a row each in
+  its README): `names_in_transcript.py`, `set_live_keywords.py`,
+  `check_live_keywords.py`.
+- **Still waiting for him:** the word to push (two commits); what the next real call
+  shows (§5, "For him to look at on the next call"), now with the names; whether the
+  names' field should come back to the Live tab's Settings box, so that he can see
+  and change them there.
+
+### 2026-12-07 (part 2) — Paragraphs that end where a sentence does; the window opens, has a frame, a shortcut and a capture switch
+
+Personal laptop, 12:03 to 12:42. The owner's "da, kreni" of 12:03 to the order
+proposed at 11:17: the paragraphs, the frame, the switch with the shortcut, then the
+part of the window that opens.
+
+- **Built** (§3, "A paragraph ends at the pause…" and "The small window has a
+  frame…"): `Step.cut` and the writer that lets a cut turn's paragraph go on
+  (`_say`, `_go_on`, `sentence_break`, `ends_sentence`,
+  `LIVE_PARAGRAPH_SOFT_SECONDS` 30, `LIVE_PARAGRAPH_MAX_SECONDS` 90); in the window a
+  one-pixel frame, **Show all** / **Show less** with the whole transcript in colours,
+  **Copy part** for a selection, the wheel (`watch_the_wheel`), the shortcut
+  (`hotkey.py`, `Shortcut`, `Ctrl+Shift+Space`), ✕ that hides while there is a
+  shortcut; in the Live tab's Settings box **Keep the small window out of
+  screenshots and screen sharing** and **Shortcut that hides and shows the small
+  window**; the help of **Mark who speaks** no longer says the labels were never
+  tried.
+- **Checked, in a scratch copy:** 874 tests with ffmpeg on PATH and without it
+  (12:36; 59 new: the cutter, the writer, a session that keeps fluent speech in one
+  paragraph and tells its text the pause, where a sentence ends, the shortcut's
+  reading, the window's settings and pure parts, the page's switch and field). 36
+  bugs put back one at a time: 35 caught, and the 36th was a check that did nothing
+  (an empty part of a shortcut is refused by the key's own reading), so it was
+  taken out. **The window itself is Tk and not in the tests:** built on scratch data
+  with a made-up status and transcript, shown for a few seconds and looked at in
+  pictures of its own rectangle (frame, three buttons, the opened text with its
+  colours and its end followed, the selection and "Copy part", the dark scrollbar);
+  by the same script: only what is new is added, a place scrolled to is kept, a
+  wheel message as Windows sends it turns the text up and down, the shortcut's
+  message hides and shows the window (registered with Windows as `Ctrl+Shift+F23`
+  for the try, so that no key of his was taken), ✕ hides it, the capture switch is
+  followed at the next look, Show less brings back the size. **Estimated on the
+  morning's meeting**, counts only: 113 paragraphs instead of 185, 61 % ending
+  where a sentence does instead of 25 %.
+- **Two slips of mine:** the first pictures were of the wrong place on the screen (the
+  script's process was not told the screen's scale, so Tk's coordinates were not
+  Windows'): a strip of whatever stood there was saved for a minute, two of the three pictures were looked at, and all were deleted
+  at once; the script now takes the rectangle from Windows and keeps a
+  picture only when all four corners have the frame's colour. And twice a small
+  script was written through a shell heredoc although it held backslashes (both ran
+  right, each guarded by its own asserts; the rule is the Write tool).
+- **Into his checkout at 12:36:28** with his page on 8501 open, no session running:
+  loaded again without an exception; the Live tab's box has the new switch (ticked)
+  and the shortcut's field (`Ctrl+Shift+Space`), his other values as they were (the
+  pause 2 s, `sr, en, mk`, 10 minutes). Ruff clean; 874 tests in the checkout
+  (12:38).
+- **Docs:** README (the feature list, the Settings box, the small window, how a
+  paragraph is cut), the public skill, `live-mode-spec.md` (log), §3 / §4 / §5 here;
+  the private skill, the workspace journal and `PLAYBOOK-WINDOWS-SKRIPTE.md` (a Tk
+  window without the keyboard: selection, wheel, shortcut; a picture of one's own
+  window).
+- **Not seen:** a real call on any of it (§5, the questions of 2026-12-07).
+- **Kept outside the repo** (the review folder beside it, `research_notes/Live review
+  2026-12-05/first-meeting-2026-12-07/`, described in that folder's README): the
+  script that builds and tries the window, its three pictures (made-up words), the
+  two that count a transcript's shape and replay it through the new writer (counts
+  only), and the list of the 36 bugs. The scratch copy the work was done in is in the
+  session's scratchpad and may be gone.
+- **Where it stands** (written at 12:42, before the owner compacted the session):
+  not committed: 15 changed files and 2 new ones (`hotkey.py`,
+  `tests/test_hotkey.py`) since `ebc2e74`, all of it in his checkout and loaded by
+  his page; nothing running; the workspace's own files (the private skill, the
+  playbook, its journal) committed and pushed (`e04d971`). **Waiting for him:** the
+  word to commit and push; the names for `LIVE_KEYWORDS`; what the next real call
+  shows (§5, the questions of 2026-12-07, "For him to look at on the next call").
+  Nothing is half done.
+
+### 2026-12-07 — The first whole meeting on the live transcript: what it showed, nine recommendations
+
+Personal laptop, 11:09 to 11:17. The owner's message of 11:09, after a team call he
+had just held with the live transcript running (10:16 to 10:59): look at how it came
+out (sentences, paragraphs, `Me:` / `Them:`); did the pause he changed during the
+call count; a light frame for the small window; is it on purpose that a screenshot
+leaves the window out, and what does Cluely have there; a button on the window that
+opens the whole talk; a question box there or not; his Claude session's token and
+LiteLLM for titles and thinking; should the key be editable on the page.
+
+- **Read, at his word, read-only:** the session's transcript and log. Counts only are
+  written down (§5, "The first real use of the live transcript", "Seen on
+  2026-12-07"); none of the meeting's words are in the repo.
+- **Found:** the labels held on their first real call; three paragraphs in four end
+  inside a sentence, because fluent speech reaches the 15 s limit of a turn before
+  any pause that is set; the pause changed at 10:36:11 was taken by the running
+  session and changed almost nothing for that reason; names came out in several
+  spellings; the window served him through the call.
+- **Looked up:** Cluely's guide and support pages (its shortcuts, "Make invisible",
+  what its widget shows: the transcript is in its dashboard, not in the widget);
+  Anthropic's pages on what a subscription's login may be used for (`claude -p` is
+  the documented way for a program; the token is not to be held by another one);
+  LiteLLM's two compromised PyPI releases of 2026.
+- **Recommended, nothing built** (§5, "Waiting for the owner", the questions of
+  2026-12-07): paragraphs that end where a sentence does; a frame; a switch for the
+  capture exclusion and a shortcut to hide and show the window; the whole transcript
+  in a part of the window that opens; no question box there; no Claude token in the
+  app and no LiteLLM; the key's editing later; names in `LIVE_KEYWORDS`.
+- **Stale since today:** the help of **Mark who speaks** on the page still says the
+  labels have "not been tried on a real call yet" (`app.py`); to be changed with the
+  first build that touches the page.
+- **Where it stands:** not committed, the same 15 files since `ebc2e74`; nothing
+  running.
+
+### 2026-12-06 (part 7) — Mark in the small window off by default
+
+Personal laptop, 18:58 to 19:11. The owner's message of 18:58, with a picture of the
+switch **Mark button in the small window**: "this should be unticked by default".
+
+- **His own choice was off already:** `live_window_mark`, read read-only before any
+  change, was `off`, so his window and his page do not change; the change is the default, for
+  when nothing is stored.
+- **Built** (§3, "Mark is not on the Live tab"): Mark is in the small window only once
+  `on` is stored (`chosen_settings`: `== WINDOW_ON` instead of `!= WINDOW_OFF`);
+  `ChosenSettings.window_mark` defaults to false, and `live_window.has_mark` gives
+  false when the choice cannot be read, as when nothing was chosen. The help of the
+  switch and of **Show a small window** says so.
+- **Checked:** in a scratch copy: 815 tests with ffmpeg on PATH and without it
+  (19:03); seven bugs put back one at a time, six caught by the tests (the old
+  default back, the comparison turned round, the dataclass's default, the window's
+  fallback, the page's box ticked by default, the callback storing the opposite); the
+  seventh, the window drawing Mark whatever was chosen, is Tk and not in the tests, so
+  the window was built hidden on scratch data: Pause and Copy all with nothing stored
+  and with `off`, Pause, Mark and Copy all with `on`. **Into his checkout at 19:10:00**
+  with his page on 8501 open; loaded again: the switch unticked, the new help shown, no
+  exception. Ruff clean; the three changed test files pass in the checkout (219).
+- **Docs:** README (Pause, and marks), the public skill, `live-mode-spec.md` (log and
+  the Live tab in §3), §3 / §4 / §5 here; the private skill.
+- **Where it stands:** not committed, the same 15 files since `ebc2e74`.
+
+### 2026-12-06 (part 6) — Everything in the box, no field for names, one line over Start
+
+Personal laptop, 18:28 to 18:45. The owner's message of 18:28, with two pictures: of
+the names' field, "hide it completely, I do not need it"; of the pause and the
+microphone's box, "move this up into the settings"; of the three sentences over
+Start, "too much, maybe one or two short sentences". At 18:28 too: "document
+everything at the end".
+
+- **Built** (§3, "The live settings are one box on the Live tab" and "The names for
+  the model…"): the pause and the microphone's box are in the Settings box, which
+  stands over a running session too, so the pause is changed there while one listens
+  (the running view no longer draws it); the page has no field for names, and
+  `chosen_settings().keywords` is `LIVE_KEYWORDS` only (a stored `live_keywords` is not
+  read; `--keyword`'s help changed with it); the form over Start opens with "Writes
+  down a call as it happens, from the speakers and the microphone.", and its line of
+  what is set names the pause again. The Live tab, closed: the heading, the box's
+  line, that sentence, the line of what is set, the cost, Start and Test the sound.
+- **Checked:** in a scratch copy: 815 tests (the two page tests of the names became
+  one that the page has none and sends none it once kept; the command line's test
+  now shows a kept name is not read); eleven bugs put back one at a time, all
+  caught (the pause out of the box, the pause beside the running session again, the
+  microphone out of the box, Start sending the old field's names, the old names read
+  again, the long introduction back, Start always with the microphone, the line over
+  Start without the pause, the running line still saying "here", a pause changed in
+  the box not asked of the running session, the keep-alive loop after the box). **The
+  copy on port 8766** (18:38 to 18:39; scratch data, a made-up key, a pretend session
+  without network): the closed tab as above; the box opened with the pause and the
+  quiet minutes side by side and the microphone first among the switches; the pause
+  raised to 2 in the box while the pretend session ran, and the state folder had
+  `paragraph` = `2`, which is how a running session is asked; Stop, box still open,
+  no exception. **Into his checkout at 18:39:23** with his page on 8501 open (his app
+  had been started anew meanwhile: other process ids); loaded again: no exception, no
+  field for names, the pause (1.5) and the microphone (on) in the box, his other
+  values as they were. Ruff clean; 815 tests with ffmpeg on PATH (18:41) and without
+  it (18:42).
+- **Docs:** README (the Live tab, the command line's table, the `.env` keys),
+  `.env.example`, the public skill, `live-mode-spec.md` (log, §3.5, the names in
+  §3.4); the private skill and the workspace journal; `PLAYBOOK-WEB-APLIKACIJE.md`
+  (a tab's settings in a box that opens: the expander's `key`, a key assigned after
+  its widget is refused, and AppTest lists an expander with an icon under `status`).
+- **Where it stands:** not committed, 15 files since `ebc2e74`; nothing running (the
+  copy's server stopped, the pretend session ended, the temporary `launch.json` entry
+  removed).
+
+### 2026-12-06 (part 5) — The live settings in one box on the Live tab
+
+Personal laptop, 18:02 to 18:25. The owner's "Da, kreni" (18:02) to the recommendation
+of 17:53 (part 4, and §5 "A folding settings box on the Live tab").
+
+- **Built** (§3, "The live settings are one box on the Live tab"): a closed
+  **Settings** box first on the Live tab, idle and running, with the languages and
+  the delay, the names and the quiet minutes, the labels, the small window and its
+  Mark; the pause and the microphone stay beside Start. The Settings tab keeps the
+  key, the AI title, Latin script and the working files; Latin script went to the
+  right column, seen to leave the left one longer. The names' switch and
+  `live_keywords_shown` are gone (not read any more), and so is the clause about it in
+  `--keyword`'s help. The lines that said "open the Settings tab" now say "Settings
+  above".
+- **Built differently from the recommendation in one thing:** first on the tab, not
+  under Start (the box is then in one place whether a session runs or not, and is
+  drawn before anything that reruns the page). The loop that keeps the tab's widget
+  keys alive moved above the box: a key assigned after its widget is refused.
+- **Checked:** in a scratch copy: 816 tests (one new for the box, one gone with the
+  switch, the command line's test of hidden names now tries `--no-keywords`); twelve
+  bugs put back one at a time, all caught (the box open from the start, no box, the
+  box after the start form, the keep-alive loop after the box, Start not taking the
+  box's names, the settings on the Settings tab as well, the names' field left out,
+  the two lines that still pointed at the Settings tab, the names not read, the old
+  switch read again, the pause put into the box). **The copy on port 8766** (scratch
+  data, a made-up key, a pretend session without network, 18:15 to 18:17): the box
+  closed, opened, still open after a change of the quiet minutes, after the pretend
+  session was noticed and ran under it, and after Stop; the copy's Settings tab with
+  three settings and the working files. **Into his checkout at 18:18:21** with his
+  page on 8501 open; loaded again: four tabs, no exception, the box closed, the Live
+  tab holding every live setting, the Settings tab only the app's own, and his
+  values as they were (`sr, en, mk`, `xhigh`, 10 minutes, the labels on, the window
+  on, Mark on, the pause 1.5 s, no names; read from the fields' values only). Ruff
+  clean; 816 tests with ffmpeg on PATH (18:20) and without it (18:21).
+- **Process slip:** three small scripts with `\n` in Python strings went through a
+  Bash heredoc (quoted, so they arrived whole, and each asserted its replacements
+  before writing); the rule is Write, then run.
+- **Docs:** README (the Live tab and its box, the Settings tab, the command line's
+  table), `.env.example`, the public skill, `live-mode-spec.md` (log, §3.5, §5); the
+  private skill and the workspace journal.
+- **Where it stands:** not committed, 15 files since `ebc2e74`; nothing running (the
+  copy's server stopped, the pretend session ended, the temporary `launch.json` entry
+  removed).
+
+### 2026-12-06 (part 4) — The names' field hidden until asked for, Mark in the window can be switched off
+
+Personal laptop, 17:37 to 17:53. The owner's message of 17:37, with a picture of the
+small window, quoted the noon reply's line about the names and said: make it off by
+default; give me an option in Settings to switch this off too; and, the field being
+off, what else should go on the Live tab, or should there be a folding "Settings" box
+on it, and such boxes on every tab with that tab's settings?
+
+- **Read as:** "this" is Mark in the small window, the one thing in it the noon reply
+  had left open ("Mark stays in the small window"); the window itself already has its
+  switch. Said so in the reply.
+- **Built** (§3, "The names for the model are kept…" and "Mark is not on the Live
+  tab"): a `live_keywords_shown` never stored means hidden, unless `LIVE_KEYWORDS`
+  names some; **Mark button in the small window** on Settings (`live_window_mark`, on
+  until switched off), read by the window when it opens. His stored choices, read
+  read-only at 17:39: the names' switch `off` already, nothing stored for Mark; so
+  nothing changed for him but the new switch.
+- **Checked:** in a scratch copy (no `.env`, no data): 816 tests (three new, seven
+  changed: those that typed into the names' field switch it on first); ten bugs put
+  back one at a time, all caught; the window built with Tk but never shown (a
+  scratch history, `deiconify` replaced): `Pause, Mark, Copy all` and `Pause, Copy
+  all`, the same size both times. Copied into the checkout at 17:46:57 with his page
+  on 8501 open in the Browser pane; loaded again, it drew four tabs, no exception,
+  the new switch on and the names' switch off (read through the page's structure
+  only). Ruff clean; 816 tests with ffmpeg on PATH (17:48) and without it (17:50).
+- **Docs:** README (the Live tab, Settings, Mark), `.env.example`, the public skill,
+  `live-mode-spec.md` (log, §3.5); the private skill and the workspace journal pushed
+  (`work-workspace` f7fa934).
+- **His question about a "Settings" box on the tabs** was answered with a
+  recommendation, nothing built (§5, "A folding settings box on the Live tab").
+- **Where it stands:** still not committed, now 15 files since `ebc2e74`; nothing
+  running; no scratch page.
+
+### 2026-12-06 (part 3) — How loud each side is, the pause changed while it listens, the names kept, a test that moves
+
+Personal laptop, 11:10 to 12:30 (and 17:32, the records checked before his next
+compact: last bullet). After the commit of 10:55 and his compact, the
+owner dictated a question through the live transcript itself (its first use for
+dictating; every sentence came out as a paragraph of its own, in Cyrillic) and sent
+it with a picture of the names' field and five more questions (11:10): what the
+field is for ("it looks of little use"), whether Mark is really useful, whether the
+settings could be in two places (the sidebar back beside the tab, the ones that
+matter on the Live tab itself), whether they could be changed while a session runs,
+whether the sound test could tick its seconds on the button and show something that
+moves, or is needed at all, and what ffmpeg is for in the live transcript.
+
+- **Answered with recommendations first** (opinion questions; nothing built in that
+  turn; recorded in §5 as "Questions of 2026-12-06, 11:10"). ffmpeg: nothing, for the
+  speakers and the microphone; only `live --from-file` uses it.
+- **Built on his "da, kreni" of 11:44**, in the order offered (the pause to the Live
+  tab and changeable while a session runs, the names kept, then the levels), **and
+  one thing he added while it was being built** (with the first look at the code, by
+  11:45): "for these names, make it an option that can be switched off so that it is
+  not seen". §3 Live transcript, the six entries from "What is set for one session
+  stands on the Live tab" on, say what and why: the pause that ends a paragraph on
+  the Live tab (start form and beside the running session), asked of a running
+  session through a `paragraph` file, `live --change-paragraph-pause`; the names
+  kept as a preference and read by the command line, **Offer names and terms on the
+  Live tab** in Settings; `levels` in a session's status, two bars on the tab and in
+  the small window; **Test the sound** started and not waited for, with the bars
+  moving and the seconds counted down; Mark off the tab (the small window and the
+  command line keep it).
+- **Mark's button left the tab on my reading of his word.** He had asked whether to
+  throw Mark out; the answer recommended taking it off the tab and keeping it in the
+  window, and its closing question named the other three things only. "Da, kreni"
+  was read as a yes to the recommendations as a whole. One line of `app.py` and a
+  line of the tests bring it back if he meant otherwise.
+- **Not changed for him:** his saved pause (1.5 s, which he had set himself; for
+  dictating 2 to 3 is the suggestion), the Latin switch (off), his languages and
+  delay. The names' field is shown (the new switch is on unless he switches it off)
+  and empty: nothing was typed into it for him.
+- **How it was built:** in a copy of the working tree in the scratchpad (his page
+  runs from this checkout), made at 11:48; copied into the checkout at 12:27:25
+  with a page on 8501 open in the Browser pane, as the entry before this one asks
+  (no session was running in his app: its last one had stopped). Loaded again, his
+  page drew the four tabs with no error, the names' field under its new name and
+  empty, his pause of 1.5 s in its field on the Live tab, the new switch on, and no
+  Mark. **Test the sound** pressed on it (12:27 to 12:28; it listens to this
+  computer's devices and sends nothing): the line about opening the devices for
+  about three seconds, then the two bars and "5 s" down to "1 s", then its answer
+  in two lines. Nothing else was pressed there, and none of his text was read.
+- **Tried, without a request to OpenAI and without his data** (a pretend connection,
+  a synthetic recording played silently, this laptop's own devices listened to and
+  nothing kept, scratch folders; tools and photographs in the review folder outside
+  this repo, `levels-pause-names/`). **By commands** (12:05 to 12:06):
+  `live --check` wrote 26 different looks into `check.json` in its five seconds
+  (`left` from 4.9 down to 0.0, the microphone between −90 and −57 dBFS, the
+  speakers at no signal) and then its answer, the same object as on standard
+  output; a session played from the recording named `{"recording": −14.7}` and its
+  like once a second; `--change-paragraph-pause 3` answered `changed` with the
+  status already at 3.0, 9 was refused, and given with `--pause` it was refused as
+  two things at once; paused, the status said `levels: null`; `--stop --wait`
+  answered with `paragraph_pause: 3.0`; no file of the change was left behind, and
+  with nothing running the answer was `not_running`. A session on the real devices
+  named `{"speakers": null, "microphone": −90.3 … −68.0}`, and without the
+  microphone `{"speakers": null}`. The names: `.env` alone, then what was kept,
+  then none while hidden, then none once emptied. **On the page of the copy** (port
+  8766, 12:07 to 12:10): the start form with the names and the pause side by side;
+  **Test the sound** drew the line for two seconds, then the two bars and "5 s" down
+  to "1 s", with Start and Test locked, and then the answer (the same bar nodes
+  across 30 looks, the microphone's bar at 14 % once); a running pretend session
+  showed Stop and Pause, one bar "Recording" between 60 % and 95 %, green, and the
+  field for the pause; 2.5 typed into it while the tab was redrawing itself every
+  second, and within three seconds the session's own line said "a paragraph ends
+  after 2.5 s of quiet" (its answer at the end named 2.5 as well); a session on the
+  real devices showed "Speakers" empty and "Microphone" a little, grey; the switch
+  on Settings took the names' field off the Live tab and left the pause in its
+  place. Seeing the two silent seconds, the line under the bars was changed to say
+  that the devices are being opened and to ask for speech only after them. **The
+  small window** (12:09, on his screen for ten seconds, nothing pressed): 400×157,
+  "Them" empty and "Me" at about a third, green or grey by the moment.
+- **Process slips.** A script with `\n` in it went through a Bash heredoc again
+  (between 11:48 and 12:00, two strings of a test); its own check stopped it before
+  it wrote anything, and the change went through Edit. A wrong first reading of two page
+  tests (they looked for the start form while the tests' session was still
+  "running") cost one run.
+- **Tests:** 813 (were 784); ruff clean; with ffmpeg on PATH (12:25) and without it
+  (12:26), no failure. **Sixty-four bugs put back one at a time** in a second copy
+  (`mutate_levels_pause_names.py` in the review folder): 61 caught at the first run
+  (12:21), and the three it let through were dealt with before the copy, all 64
+  caught at 12:24: a piece of sound whose loudest moment is not its first had no
+  test (added); that the bars are kept and only moved was not asserted at all (it
+  is a browser's behaviour; the test now holds the script to the line that does
+  it, and the gliding itself was seen in the browser); and the third was a line of
+  the page that did nothing (the answer of the test before was cleared at the next
+  click, though it is not drawn while a test listens anyway): the line is gone, and
+  a test now says that the old answer is not shown meanwhile.
+- **Not done:** nothing was tried with a real call, a real key or real speech into
+  the bars (the room was quiet and nothing was played); **Test the sound** stays a
+  button; names, languages and delay cannot be changed mid-session; the README's
+  pictures (older still). §5 "Rough edges of what was built at noon of 2026-12-06".
+- **What this pass showed** (the conclusions, for the next one):
+  - Dictating through the live transcript works, and the pause that ends a
+    paragraph is what decides how it reads: at his 1.5 s every sentence was a
+    paragraph of its own. That is why the pause, of all the live settings, went to
+    the tab and can be changed while a session listens; the rest are set once.
+  - The bars answer "does it hear both sides?" during the session itself; the sound
+    test could only answer it before one. The test is now a check before a call,
+    not the only proof, which is why it could stay a plain button.
+  - One setting, one place: two widgets for one value are kept in step by hand,
+    and Streamlit drops the value of a widget that a run does not draw.
+  - On a Streamlit page, something that moves while a job runs takes a component of
+    the page's own (it keeps its nodes, so a bar glides) and a fragment that redraws
+    itself only while the job runs; a button cannot change its own label while its
+    click is handled, so the seconds stand beside it. Written for any app in
+    `PLAYBOOK-WEB-APLIKACIJE.md`.
+  - Built in a copy, tried on a pretend connection, bugs put back one at a time,
+    copied with his page open: the whole pass cost no request to OpenAI, his page
+    never broke, and the bugs put back found three gaps that 813 passing tests had
+    left.
+  - Only a real call can say whether the names help, how the bars look with
+    speech on both sides, and whether Mark is pressed at all.
+- **Where it stands:** not committed (the owner says when): 15 files changed, none
+  new, since `ebc2e74`, which is `main`, one commit ahead of `origin/main` (not
+  pushed). His page on 8501 runs it since 12:27. Nothing was left running; the
+  temporary `launch.json` entry is removed. The reply of 12:30 said all of this,
+  Mark's removal included, and asked whether to commit; his next message (17:32)
+  did not take that up and asked for everything to be documented before his
+  compact: these records were checked against the session's own record then, and
+  only the conclusions above and this line were missing. Still not committed.
+- **Outside this repo:** the private skill (`C:\Work\claude\skills\video-to-text\`)
+  with the new command, the levels as the answer to "does it hear me", the names
+  kept and hidden, Mark in the window only; `PLAYBOOK-WEB-APLIKACIJE.md` with how a
+  Streamlit page shows something that moves while a job runs; the workspace journal
+  (`claude\PROJECT.md` §6).
 
 ### 2026-12-06 (part 2) — Settings on a tab, the pause that ends a paragraph, Pause and Mark, a sound check that reads right
 

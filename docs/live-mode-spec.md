@@ -37,8 +37,11 @@ a test of the sound (the log's third line; §3.4). Added on 2026-12-06: no langu
 default, the AI title when a session ends, History as the
 last tab (the log's second line); and later that morning the pause that ends a
 paragraph as a setting, Pause and Mark, the settings on a tab of their own (the log's
-first line). All three were committed together on the owner's word of 2026-12-06
-10:55 (one commit: they changed the same files); the push waits for his word.
+second line). All three were committed together on the owner's word of 2026-12-06
+10:55 (one commit: they changed the same files); the push waits for his word. Added at
+noon of 2026-12-06 and not committed yet: how loud each side is, the pause changed
+while a session runs, the names kept and hidden, a test of the sound that moves (the
+log's first line).
 
 **What is left is the owner's** (PROJECT.md §5, "The first real use of the live
 transcript"): sound really played while somebody speaks, a real call, real Serbian
@@ -48,6 +51,74 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-07 12:36 **A paragraph ends at the pause; the window opens, has a frame, a
+  shortcut and a capture switch** (the owner's "da, kreni" of 12:03, after the first
+  whole meeting on it that morning: 42:51, 185 paragraphs, three in four ending
+  inside a sentence at a turn's 15 s). A commit step says whether its turn ended by
+  its length (`Step.cut`); `LiveTranscript` then lets the next turn of the same side
+  continue the paragraph when it began before the pause that is set (`pause`), ends
+  such a paragraph where a sentence does from `LIVE_PARAGRAPH_SOFT_SECONDS` (30) on,
+  inside a turn's text if need be (`sentence_break`), and at
+  `LIVE_PARAGRAPH_MAX_SECONDS` (90) wherever a turn ends. The window: a one-pixel
+  frame; **Show all** opens the whole transcript (`styled`, `grown`; **Copy part**
+  for a selection; the wheel through the text's wrapped window procedure, because Tk
+  drops it for a window without the keyboard); a shortcut registered with Windows in
+  a thread of its own (`hotkey.py`, `Shortcut`; `Ctrl+Shift+Space`, or what
+  `live_window_hotkey` names, or none) hides and shows it, and ✕ hides while there
+  is one; `live_window_private` (on unless switched off) is asked at every look. 874
+  tests; 36 bugs put back, 35 caught and one check found to do nothing and removed;
+  the window built and shown on made-up data, its wheel and shortcut tried with the
+  messages Windows sends. Not seen on a real call.
+- 2026-12-06 19:10 **Mark in the small window off by default** (the owner, 18:58).
+  `chosen_settings().window_mark` is true only when `live_window_mark` is stored as
+  `on`; `ChosenSettings.window_mark` and `live_window.has_mark` on an unreadable
+  choice are false. 815 tests; 6 of 7 bugs put back caught by them, the seventh (the
+  window drawing Mark whatever was chosen) by building the window hidden: Pause and
+  Copy all with nothing stored or `off`, Pause, Mark and Copy all with `on`.
+- 2026-12-06 18:39 **The pause and the microphone into the box, no field for names,
+  one line over Start** (the owner, 18:28). `_live_pause_input` and the microphone's
+  box are drawn in `render_live_settings` only; the running view no longer has the
+  pause beside its lines (the box stands over it, and its callback asks the running
+  session as before). The names' field is gone, and `chosen_settings().keywords` is
+  `LIVE_KEYWORDS` only (a stored `live_keywords` is not read); `--keyword`'s help
+  says `default: LIVE_KEYWORDS`. The line over Start names the pause again. 815
+  tests; 11 bugs put back, each caught; seen on a copy (port 8766, a pretend
+  session): the pause raised in the box while it ran wrote `paragraph` = 2.
+- 2026-12-06 18:18 **The live settings are one box on the Live tab** (the owner's "da,
+  kreni" at 18:02 to the recommendation of 17:53). `render_live_settings` is drawn in
+  a closed `st.expander("Settings", key="live_settings")`, first on the Live tab,
+  idle and running, before anything that reruns the page; the Settings tab keeps the
+  key, the AI title, Latin script and the working files. The names' field is in the
+  box; its switch and `live_keywords_shown` are gone (a stored value is no longer
+  read), and `--keyword`'s help no longer mentions it. Outside the box: the pause and
+  the microphone. 816 tests; 12 bugs put back, each caught; seen on a copy (port 8766,
+  a pretend session): the box stays open through a change, a running session and
+  Stop.
+- 2026-12-06 17:47 **The names' field hidden until asked for; Mark in the window can
+  be switched off** (the owner, 17:37). `live_keywords_shown` not stored now means
+  hidden, unless `LIVE_KEYWORDS` names some (`chosen_settings`). A new preference,
+  `live_window_mark` (on until switched off on Settings, "Mark button in the small
+  window"): the window reads it when it opens (`live_window.has_mark`, `small_buttons`)
+  and leaves Mark out, keeping its size; `live --mark` marks either way. 816 tests; 10
+  bugs put back, each caught; the window built hidden with and without Mark.
+- 2026-12-06 12:27 **Levels, the pause changed while it runs, the names kept, a
+  test that moves** (the owner's questions of 11:10 and his word at 11:44). The status
+  carries `levels`: each device's loudest tenth of a second since the status before,
+  in dBFS, under `speakers` and `microphone` (`recording` for a file), null while the
+  session does not listen; the tab and the small window draw them as two bars. The
+  pause that ends a paragraph is asked of a running session through a `paragraph`
+  file in the state folder (`request_paragraph_pause`, `--change-paragraph-pause`,
+  answer `changed`); its field moved from Settings to the Live tab and stands beside
+  the running session too. The names typed on the tab are a preference
+  (`live_keywords`), read by the command line as well, and Settings can hide their
+  field (`live_keywords_shown`: no names are given then). The page no longer waits
+  for the sound check: it starts it (`start_check`), shows what the check writes into
+  `check.json` while it listens (the seconds left, the levels) and takes its answer
+  (`check_answer`). Mark left the tab; it is in the small window and on the command
+  line. Tried with a pretend connection and on this laptop's devices: by commands, on
+  the page, in the window. 813 tests; 64 bugs put back, each
+  caught. Reasons: PROJECT.md §3 Live transcript, from "What is set for one session
+  stands on the Live tab" on.
 - 2026-12-06 10:35 **The pause that ends a paragraph, Pause and Mark, Settings on a
   tab** (the owner's word at 09:38, after dictating to it: 13 paragraphs in 1:41). The
   pause detector's pause is a setting (`LiveRequest.paragraph_pause`, 0.5 to 5 s,
@@ -497,6 +568,8 @@ cli.py live                       # capture this computer's sound until stopped
 cli.py live --pause               # hear nothing until --resume      [2026-12-06]
 cli.py live --resume              # listen again
 cli.py live --mark [TEXT]         # a line in the transcript at this moment
+cli.py live --change-paragraph-pause S   # the running session ends its paragraphs
+                                  #   after S seconds from now on    [2026-12-06 noon]
 cli.py live --stop                # ask the running session to finish
 cli.py live --status              # is one running, where is its text, minutes, cost
 cli.py live --wait                # return when it has ended, with its result
@@ -531,6 +604,16 @@ cli.py live --check               # five seconds: what do the speakers and the
   without a session; `--check` also returns `parts` (one entry a device: `side`,
   `level` of `ok`, `note` or `problem`, `message`), what was heard first. Without
   `--paragraph-pause`: Settings, then `LIVE_PARAGRAPH_PAUSE`, then 1.
+- Added at noon of 2026-12-06: the status carries `levels` (see the log's first line);
+  `--change-paragraph-pause S` answers `changed` with `paragraph_pause` once the status
+  agrees (as `--pause` does), `not_running` without a session, and refuses a value
+  outside 0.5 to 5; a session's answer names the `paragraph_pause` it ended with;
+  without `--keyword`: the names kept on the page's Live tab, then `LIVE_KEYWORDS`
+  (until the evening of 2026-12-06 none while Settings hid that field; since 18:39
+  of that day `LIVE_KEYWORDS` only, as the page has no field for names); `--check`
+  also writes how it stands
+  (`left`, `levels`) and then its answer into `temp/live/check.json`, where the page
+  reads them.
 - Progress (standard error): one line per final paragraph, so a terminal shows the text.
 - Result (standard output), one JSON object: `status` (`done`, `stopped`, `failed`,
   `running`, `idle`, `stop_requested`, `not_running`), `transcript`, `source`, `model`,
@@ -548,8 +631,20 @@ cli.py live --check               # five seconds: what do the speakers and the
   set in Settings, under "Live transcript", and stored when changed (a sidebar until
   2026-12-06, since then the fourth tab, where the pause that ends a paragraph, the
   quiet minutes and the small window are set too).
-  Running: Stop (since 2026-12-06 with Pause or Resume, and Mark, in one row, inside
-  the part that redraws itself), the time, minutes sent, cost so far, and the transcript in `st.code`
+  Since noon of 2026-12-06 the pause that ends a paragraph is set on the Live tab
+  (idle and running), the names are kept, and Mark is in the small window only.
+  Since that evening (18:18) the live settings are in the tab's own Settings box,
+  first on the tab and closed until opened, with a switch that takes Mark out of the
+  small window; the Settings tab keeps what holds for the whole app. Since 18:39 the
+  pause and the microphone are in the box too (the pause is changed there while a
+  session runs), the page has no field for names, and the form over Start opens
+  with one short line. Since 19:10 the small window has Mark only once that switch is
+  turned on (off by default). Since 2026-12-07 the box also holds whether the small
+  window is left out of screenshots and screen sharing, and the shortcut that hides
+  and shows it; the window itself opens to the whole transcript (**Show all**).
+  Running: Stop (since 2026-12-06 with Pause or Resume in one row, inside
+  the part that redraws itself), two bars for how loud the speakers and the microphone
+  are, the time, minutes sent, cost so far, and the transcript in `st.code`
   inside a fragment redrawn every second (measured: the selection survives and grows; it
   has a copy button), with the unfinished tail under it.
 - Under the transcript: `st.chat_input`. A question is answered by a chat model
