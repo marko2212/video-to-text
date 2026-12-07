@@ -472,3 +472,100 @@ def test_without_a_screen_the_window_leaves_quietly(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_tkinter)
 
     assert live_window.main(["4242"]) == 0
+
+
+class _Root:
+    """A window that only notes where it is asked to stand."""
+
+    def __init__(self, x=100, y=200, width=300, height=120):
+        self.at = (x, y)
+        self.size = (width, height)
+        self.moves = []
+
+    def winfo_x(self):
+        return self.at[0]
+
+    def winfo_y(self):
+        return self.at[1]
+
+    def winfo_reqwidth(self):
+        return self.size[0]
+
+    def winfo_reqheight(self):
+        return self.size[1]
+
+    def update_idletasks(self):
+        pass
+
+    def geometry(self, place):
+        x, y = place.lstrip("+").split("+")
+        self.at = (int(x), int(y))
+        self.moves.append(self.at)
+
+
+class _Press:
+    def __init__(self, widget, x, y):
+        self.widget, self.x_root, self.y_root = widget, x, y
+
+
+def _bare_window(root, grips):
+    window = object.__new__(live_window._Window)
+    window._root = root
+    window._grips = grips
+    window._held = False
+    window._grip = (0, 0)
+    window._moved = (0, 0)
+    return window
+
+
+def test_a_drag_over_the_opened_text_does_not_move_the_window(monkeypatch):
+    """The owner, 2026-12-07: "I cannot select the text. When I start to
+    select, the whole window starts to move"."""
+    import db
+
+    kept = []
+    monkeypatch.setattr(db, "set_preference", lambda key, value: kept.append(value))
+    root, title, text = _Root(), object(), object()
+    window = _bare_window(root, (root, title))
+
+    # What is bound to the window hears of a press on the text as well.
+    window._gripped(_Press(text, 150, 260))
+    window._dragged(_Press(text, 190, 300))
+    window._dropped(_Press(text, 190, 300))
+    assert root.moves == []
+    assert kept == []
+
+    # By its title it moves as before, and the place is kept.
+    window._gripped(_Press(title, 150, 260))
+    window._dragged(_Press(title, 190, 300))
+    window._dropped(_Press(title, 190, 300))
+    assert root.moves == [(140, 240)]
+    assert kept == ["140,240"]
+
+    # A press on the text after that is the text's again.
+    window._gripped(_Press(text, 150, 260))
+    window._dragged(_Press(text, 100, 100))
+    assert root.moves == [(140, 240)]
+
+
+def test_the_wider_opened_window_is_kept_on_the_screen(monkeypatch):
+    """The owner, 2026-12-07: "the text can be much wider than this small window"."""
+    monkeypatch.setattr(live_window, "_desktop", lambda root: (0, 0, 1000, 800))
+    fits = _bare_window(_Root(100, 200, 700, 400), ())
+    assert fits._stay_on_screen() == (0, 0)
+    assert fits._root.moves == []
+
+    # At the right edge it grows to the left, at the bottom upwards.
+    edge = _bare_window(_Root(700, 600, 700, 400), ())
+    assert edge._stay_on_screen() == (400, 200)
+    assert edge._root.at == (300, 400)
+
+
+def test_one_button_opens_and_shuts_the_transcript_with_an_arrow_that_turns():
+    """The owner, 2026-12-07: "let it be a simple drop-down button"."""
+    name, arrow = live_window.BUTTON_OPEN.split()
+    assert live_window.BUTTON_SHUT.split()[0] == name
+    assert (arrow, live_window.BUTTON_SHUT.split()[1]) == ("▼", "▲")
+    # It is the last one, and stands apart from the others.
+    assert list(live_window.small_buttons(True))[-1] == live_window.BUTTON_OPEN
+    assert config.LIVE_WINDOW_TEXT_CHARACTERS > live_window._LINE_CHARACTERS

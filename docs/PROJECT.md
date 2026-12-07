@@ -1658,8 +1658,8 @@ log of that night). What follows is why it is the way it is.
   call without going to the page; all of them are always drawn, so the window keeps its
   size, and one that has nothing to do just now cannot be pressed (since that evening
   Mark is there only once it is switched on in the Live tab's Settings box: "Mark is
-  not on the Live tab" below; since 2026-12-07 there is a fourth, Show all: "The
-  small window has a frame…" below). A button says
+  not on the Live tab" below; since 2026-12-07 there is a fourth, which opens the transcript
+  (**Transcript ▼**, first called Show all): "The small window has a frame…" below). A button says
   what it did for two seconds ("Marked", "Copied"). **Copy all through
   `SetClipboardData`** (`live_window.to_clipboard`): *tried 10:15*, with Tk's own
   clipboard the button said "Copied" and the clipboard was empty once the window had
@@ -1856,7 +1856,7 @@ log of that night). What follows is why it is the way it is.
   17:47 to then it was on until switched off)*: Mark is there only once `on` is
   stored, so nothing stored, anything else stored, or a choice that cannot be read
   all mean no Mark. The window reads it when it opens (`live_window.has_mark`) and
-  without it draws Pause, Copy all and (since 2026-12-07) Show all; it keeps its
+  without it draws Pause, Copy all and (since 2026-12-07) **Transcript ▼**; it keeps its
   size, as the line of text sets its width. A running session's window keeps what it
   opened with. `live
   --mark` marks either way. A switch instead of taking Mark out: whether he presses
@@ -1919,6 +1919,31 @@ log of that night). What follows is why it is the way it is.
   and acted on at the next look, 50 ms later, because Tk must not be called from
   inside Windows' delivery of a message. Windows' own scrollbar is white; the one
   drawn is ttk's in the window's colours.
+  **Four things changed the same evening, after he had used it** *(2026-12-07
+  20:19, with a picture: "I cannot select the text, the whole window starts to
+  move; the borders are not clear, where the text is, where a button is, all of it
+  greyish; let Show less be a simple drop-down button; the text can be much wider
+  than this small window")*. **A drag over the text moved the window:** the drag
+  was bound to the window itself (so that its margins are a grip), and in Tk what
+  is bound to a window hears of every press inside it, the text's included. Now a
+  press counts as a hold only when it fell on a grip (`_gripped`: the upper part,
+  not the text, its scrollbar or a button), and only a hold moves the window or
+  keeps its place. Not caught that noon because the selection was tried by putting
+  the `sel` mark on the text, not by dragging; the try now drags
+  (`event_generate` of the press, the moves and the release on the text), and a
+  test holds it without a screen. **Borders:** the buttons are lighter than the
+  window, each with a line around it (a frame one pixel larger) and lighter still
+  under the mouse; the text is darker than the window, with a line around it, its
+  letters lighter and a size larger, and over it the pointer is a text's.
+  **One button with an arrow:** **Transcript ▼** opens, **Transcript ▲** shuts, at
+  the right of the row, apart from the others (the small ▾ and ▴ were tried first
+  and were hard to see at that size). **Wider when open:** the text is
+  `LIVE_WINDOW_TEXT_CHARACTERS` (84) wide and `LIVE_WINDOW_TEXT_LINES` (16) high,
+  and the window grows with it, from about 400 to about 820 pixels on his screen;
+  at the right edge of the screen it moves left by what would not fit and comes
+  back when shut, as it already did upwards (`_stay_on_screen`, now both ways). A
+  second window for the text was not built: one window is one thing to hide,
+  move and leave out of captures.
   **The shortcut** (`hotkey.py`: read and written as text, no Windows in it;
   `live_window.Shortcut`: `RegisterHotKey` in a thread of its own, which only counts
   the presses): `Ctrl+Shift+Space` unless Settings names another or none. Not
@@ -2524,8 +2549,8 @@ log of that night). What follows is why it is the way it is.
   it, 42:51): a paragraph ends at the pause that is set or where the other side
   takes over, not where a turn was cut for its length, and one that goes on ends
   where a sentence does from 30 s on; the small window has a thin frame, opens to
-  the whole transcript (**Show all**: the sides in colours, the wheel, a selected
-  part copied with **Copy part**), is hidden and shown with a shortcut
+  the whole transcript in a wider window (**Transcript ▼**: the sides in colours, the
+  wheel, a part selected with the mouse and copied with **Copy part**), is hidden and shown with a shortcut
   (`Ctrl+Shift+Space` unless Settings names another), and its absence from
   screenshots and screen sharing is a switch in the Live tab's Settings box.
 - **Settings on a tab of their own** *(2026-12-06)*: Transcribe, Live, History,
@@ -3646,6 +3671,53 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ---
 
 ## 6. Journal
+
+### 2026-12-07 (part 4) — The window after he used it: selecting works, clearer borders, a drop-down button, a wider text
+
+Personal laptop, from 20:19. The owner, with a picture of the window open during a
+session of his own: the text cannot be selected, the whole window moves instead;
+the borders are unclear, everything greyish; Show less should be a simple drop-down
+button; the text can be much wider than the small window.
+
+- **Built** (§3, "The small window has a frame…", "Four things changed the same
+  evening"): a drag moves the window only when the press fell on a grip; lighter
+  buttons with a line around each, a darker lined text with larger letters;
+  **Transcript ▼** / **▲** at the right of the row; the opened text 84 characters
+  wide and 16 lines high, the window growing with it and staying on the screen
+  sideways too. `config.py` (`LIVE_WINDOW_TEXT_CHARACTERS`, new;
+  `LIVE_WINDOW_TEXT_LINES` 14 to 16), `live_window.py`, two help texts in `app.py`,
+  three new tests.
+- **Why the fault got through at noon:** the selection was tried by setting the
+  `sel` mark, never by a drag. The try now generates the press, three moves and the
+  release on the text and on the title: the text selects and the window stays; by
+  the title it moves. With a real mouse it is his to try.
+- **Tried** in a scratch copy on made-up data (`window_try2.py`, pictures of the
+  window's own rectangle): closed 402 pixels wide, open 820; everything of noon
+  still holds (the wheel, Copy part, the shortcut, ✕, the capture switch, shut
+  brings back the size and the place).
+- **A slip, the third of the day:** the documents' passages were swapped by a small
+  Python script passed through a Bash heredoc, with `\n` in its strings (the rule
+  says Write or Edit for any text with a backslash). Each swap asserted that its
+  old text stood exactly once, and the diff shows only the lines meant.
+- **Seen in his picture, not asked:** his own Serbian speech is written in Cyrillic
+  (the languages named are `sr, en, mk`). Not changed: transcripts keep the script
+  the model returned unless the Serbian-to-Latin setting is on (§3, his choice of
+  2026-09-25; the live transcript follows the same setting). Told to him.
+- **Checked:** `ruff check`, `ruff format --check` and 877 tests (874 and the three
+  new ones) in the copy, with and without ffmpeg; in the checkout the lint and the
+  window's and the page's tests; his page loads with no exception (looked at by its
+  structure only).
+- **Where it stands** (written at 21:24, before the owner compacted the session; his
+  "dokumentuj sve" and then "comituj"): committed with this entry (eight files since
+  `e0f2226`: four of code, four of docs). **Not pushed:** three commits now
+  (`ebc2e74`, `e0f2226` and this one); the push waits for his word. Nothing running,
+  nothing half done; the workspace's files (the private skill, two playbooks, its
+  journal) are committed and pushed (`2d79a4e`). **Waiting for him:** to start the
+  app anew once (the names, part 3); the window with a real mouse on the next
+  session (the drag over the text, the wider text at the edge of his screen); what
+  the next real call shows with the names and the new paragraphs; whether the names'
+  field should come back to the page; the word to push. A window that is already
+  open keeps the old code until the next session starts one.
 
 ### 2026-12-07 (part 3) — Names for the model, taken from the meeting's own mistakes; how Claude's dictation puts itself right; the commit
 

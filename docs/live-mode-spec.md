@@ -51,6 +51,17 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-07 20:30 **The window after he used it: a drag over the text selects, clearer
+  borders, one button with an arrow, a wider text** (the owner at 20:19, with a
+  picture). The drag was bound to the window itself, which in Tk hears of every
+  press inside it, so a drag over the opened text moved the window; a press now
+  counts as a hold only on a grip (`_gripped`, `_held`). The small buttons are
+  lighter, each with a line around it and lighter under the mouse; the text is
+  darker, lined, a size larger, with a text's pointer. **Transcript ▼** / **▲** at
+  the right of the row replaces Show all / Show less. The opened text is
+  `LIVE_WINDOW_TEXT_CHARACTERS` (84) wide and the window grows with it, moving left
+  at the screen's edge (`_stay_on_screen` both ways). Tried on made-up data with a
+  generated drag; three new tests.
 - 2026-12-07 12:36 **A paragraph ends at the pause; the window opens, has a frame, a
   shortcut and a capture switch** (the owner's "da, kreni" of 12:03, after the first
   whole meeting on it that morning: 42:51, 185 paragraphs, three in four ending
@@ -641,7 +652,7 @@ cli.py live --check               # five seconds: what do the speakers and the
   with one short line. Since 19:10 the small window has Mark only once that switch is
   turned on (off by default). Since 2026-12-07 the box also holds whether the small
   window is left out of screenshots and screen sharing, and the shortcut that hides
-  and shows it; the window itself opens to the whole transcript (**Show all**).
+  and shows it; the window itself opens to the whole transcript, in a wider window (**Transcript ▼**).
   Running: Stop (since 2026-12-06 with Pause or Resume in one row, inside
   the part that redraws itself), two bars for how loud the speakers and the microphone
   are, the time, minutes sent, cost so far, and the transcript in `st.code`

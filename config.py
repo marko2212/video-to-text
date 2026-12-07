@@ -754,9 +754,12 @@ LIVE_WINDOW_MARGIN: int = 24
 # How long a button of the window says what it has just done ("Copied",
 # "Marked") before it shows its name again.
 LIVE_WINDOW_DONE_SECONDS: float = 2.0
-# The window's part that opens ("Show all"): the whole transcript, this many
-# lines of it at a time.
-LIVE_WINDOW_TEXT_LINES: int = 14
+# The window's part that opens ("Transcript ▼"): the whole transcript, this
+# many lines of it at a time, and this many characters wide. Wider than the
+# window's own lines (the window grows while it is open): a long paragraph
+# reads badly in a narrow column (the owner, 2026-12-07).
+LIVE_WINDOW_TEXT_LINES: int = 16
+LIVE_WINDOW_TEXT_CHARACTERS: int = 84
 # The shortcut that hides and shows the window from any program, until Settings
 # names another (empty there: none). Not Ctrl+Alt with a letter: that is AltGr,
 # which types letters on a Serbian keyboard. Cluely's own is Ctrl+\, which

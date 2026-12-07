@@ -795,10 +795,11 @@ def render_live_settings(disabled: bool) -> None:
             "runs, whoever started it: how long it has listened, how loud "
             "the two sides are, the newest words, **Stop**, **Pause**, a "
             "**Mark** for this moment (when it is switched on below), "
-            "**Copy all**, and **Show all**, which opens the whole "
-            "transcript in it: who said what and when, to read back with "
-            "the mouse wheel, select and copy (**Copy all** says **Copy "
-            "part** while something is selected). Drag it wherever it is "
+            "**Copy all**, and **Transcript ▼**, which opens the whole "
+            "transcript under them, in a wider window: who said what and "
+            "when, to read back with the mouse wheel, select and copy "
+            "(**Copy all** says **Copy part** while something is selected). "
+            "Drag it by its upper part wherever it is "
             "not in the way; ✕ or the shortcut below hides it (the session "
             "goes on). When a session ends by itself or fails, the window "
             "stays and says why."
@@ -812,7 +813,7 @@ def render_live_settings(disabled: bool) -> None:
         help=(
             "**Mark** writes a 📌 line with the time into the transcript, a "
             "moment to come back to. Off unless you switch it on: the window "
-            "then has **Pause**, **Copy all** and **Show all**; `live --mark` "
+            "then has **Pause**, **Copy all** and **Transcript ▼**; `live --mark` "
             "marks either way."
         ),
     )

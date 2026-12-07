@@ -7,8 +7,9 @@ how long, the newest words, how loud each side is, and Stop. Under them is
 what one reaches for in
 the middle of a call without going to the page: Pause and Resume, a mark for
 this moment (when Settings gives it one), a copy of the whole transcript, and
-"Show all", which opens the whole transcript under them: who said what and
-when, to read back, select and copy without going to the browser. It stays on
+"Transcript ▼", which opens the whole transcript under them, in a wider
+window: who said what and when, to read back, select and copy without going
+to the browser. It stays on
 top of the other windows, is left out of screenshots and screen sharing where
 Windows can do that (unless Settings says otherwise), has a thin frame so
 that it is found on a dark background, can be dragged to wherever it is not
@@ -51,6 +52,7 @@ from config import (
     LIVE_WINDOW_MARGIN,
     LIVE_WINDOW_REFRESH_MS,
     LIVE_WINDOW_START_SECONDS,
+    LIVE_WINDOW_TEXT_CHARACTERS,
     LIVE_WINDOW_TEXT_LINES,
     LIVE_WINDOW_WORDS,
 )
@@ -77,9 +79,11 @@ BUTTON_COPY = "Copy all"
 # copies that part.
 BUTTON_COPY_PART = "Copy part"
 # The button that opens the whole transcript under the window's lines, and
-# what it says while that is open.
-BUTTON_OPEN = "Show all"
-BUTTON_SHUT = "Show less"
+# what it says while that is open: one name with an arrow that turns, as on
+# anything that drops down ("Show all" and "Show less" did not look like the
+# same button; the owner, 2026-12-07).
+BUTTON_OPEN = "Transcript ▼"
+BUTTON_SHUT = "Transcript ▲"
 
 # Where the window was dragged to, kept with the other choices in the history
 # database: "x,y" of its top left corner. And whether the whole transcript was
@@ -95,8 +99,10 @@ _FAINT = "#8b949e"
 _FRAME = "#6b7480"
 # The opened transcript: its background, a selection in it, and the colour of
 # each side's label (the keys of :data:`config.LIVE_WHO_LABELS`).
-_TEXT_BACKGROUND = "#171a1e"
-_SELECTION = "#2f4f78"
+_TEXT_BACKGROUND = "#0d1014"
+_TEXT_COLOUR = "#e6e9ee"
+_TEXT_BORDER = "#4a525d"
+_SELECTION = "#2f5d9a"
 _WHO_COLOURS = {
     LIVE_WHO_ME: "#7ee787",
     LIVE_WHO_THEM: "#79c0ff",
@@ -130,8 +136,14 @@ _LINE = {
 _STOP_COLOURS = ("#d1373a", "#ffffff")
 _CLOSE_COLOURS = ("#3a414a", "#f2f4f7")
 # The small buttons: their background, their text, and the text of one that
-# cannot be pressed just now.
-_SMALL_COLOURS = ("#2b3138", "#d5dae1", "#5c6570")
+# cannot be pressed just now; then the line around each and its background
+# under the mouse. Lighter than the window and with a line of their own: in
+# one shade of grey nobody saw where a button ends (the owner, 2026-12-07).
+_SMALL_COLOURS = ("#39414b", "#f2f4f7", "#7d8590")
+_SMALL_BORDER = "#5c6570"
+_SMALL_HOVER = "#4a5461"
+# The scrollbar of the opened transcript.
+_SCROLL = "#5c6570"
 # The bars that show how loud each side is: what each is called (as the
 # transcript names the sides), and the colours of an empty bar, of sound too
 # quiet to count as speech, and of speech.
@@ -140,7 +152,7 @@ _LEVEL_LABELS = {
     live.SIDE_MICROPHONE: "Me",
     live.SIDE_RECORDING: "Sound",
 }
-_LEVEL_COLOURS = ("#2b3138", "#6b7480", "#3fb950")
+_LEVEL_COLOURS = ("#39414b", "#7d8590", "#3fb950")
 _LEVEL_FONT = ("Segoe UI", 8)
 _LINE_CHARACTERS = 46
 _LINES = 2
@@ -335,18 +347,19 @@ def view(status: dict[str, Any] | None, running: bool) -> View:
 def small_buttons(mark: bool) -> dict[str, int]:
     """Return the small buttons the window draws, with how wide each is.
 
-    Wide enough for whatever each one says ("Resume", "Nothing yet", "Show
-    less"), so the others do not move when its words change.
+    Wide enough for whatever each one says ("Resume", "Nothing yet"), so the
+    others do not move when its words change.
 
     Args:
         mark: Whether Settings gives the window a Mark button.
 
     Returns:
         Each button's label (Pause stands for Resume too, Copy all for Copy
-        part, Show all for Show less) and its width in characters, in the
-        order they stand.
+        part, the opening arrow for the shutting one) and its width in
+        characters, in the order they stand. The last one opens the
+        transcript and stands apart, at the right.
     """
-    widths = {BUTTON_PAUSE: 7, BUTTON_MARK: 7, BUTTON_COPY: 10, BUTTON_OPEN: 9}
+    widths = {BUTTON_PAUSE: 7, BUTTON_MARK: 7, BUTTON_COPY: 10, BUTTON_OPEN: 12}
     if not mark:
         del widths[BUTTON_MARK]
     return widths
@@ -886,6 +899,11 @@ class _Window:
         self._asked = False
         self._beat = 0
         self._grip = (0, 0)
+        # The parts the window is dragged by, and whether the mouse went down
+        # on one of them: what is bound to the window is told of every press
+        # in it, and a drag over the opened text selects, it does not move.
+        self._grips: tuple[Any, ...] = ()
+        self._held = False
         # Taken off the screen with the shortcut or ✕ (the session goes on,
         # and so does this process, to be shown again).
         self._hidden = False
@@ -897,7 +915,8 @@ class _Window:
         self._open = False
         self._text_shown = ""
         self._tail_shown = ""
-        self._lifted = 0
+        self._moved = (0, 0)
+        self._wrap = 0
         front = window_in_front()
         self._root = root = tk.Tk()
         root.withdraw()
@@ -976,8 +995,10 @@ class _Window:
         # ("Copied"), and until when.
         self._done: dict[str, tuple[str, float]] = {}
         for name, width in small_buttons(has_mark()).items():
+            # A line around each, as a frame one pixel larger than the button.
+            edge = tk.Frame(row, bg=_SMALL_BORDER, padx=1, pady=1)
             button = tk.Button(
-                row,
+                edge,
                 text=name,
                 width=width,
                 relief="flat",
@@ -986,35 +1007,45 @@ class _Window:
                 takefocus=0,
                 font=("Segoe UI", 8),
                 padx="6p",
-                pady=0,
+                pady="1p",
                 bg=background,
                 fg=text,
-                activebackground=background,
+                activebackground=_SMALL_HOVER,
                 activeforeground=text,
                 disabledforeground=faint,
                 command=lambda name=name: self._small_pressed(name),
             )
-            button.pack(side="left", padx=(0, "4p"))
+            button.pack()
+            button.bind("<Enter>", self._over_small)
+            button.bind("<Leave>", self._off_small)
+            # The one that opens the transcript stands apart, at the right.
+            if name == BUTTON_OPEN:
+                edge.pack(side="right")
+            else:
+                edge.pack(side="left", padx=(0, "4p"))
             self._small[name] = button
-        # The whole transcript, under everything else once "Show all" was
-        # pressed. Its text cannot be typed into, and can be selected: the
-        # selection is drawn although the window never has the keyboard.
-        self._more = tk.Frame(root, bg=_BACKGROUND)
+        # The whole transcript, under everything else once its button was
+        # pressed, wider than the window was (the window grows with it). Its
+        # text cannot be typed into, and can be selected: the selection is
+        # drawn although the window never has the keyboard. Darker than the
+        # window, with a line around it and the pointer of a text.
+        self._more = tk.Frame(root, bg=_TEXT_BORDER, padx=1, pady=1)
         self._text = tk.Text(
             self._more,
             height=LIVE_WINDOW_TEXT_LINES,
-            width=1,
+            width=LIVE_WINDOW_TEXT_CHARACTERS,
             wrap="word",
             bg=_TEXT_BACKGROUND,
-            fg=_LINE[TONE_LISTENING],
-            font=("Segoe UI", 9),
+            fg=_TEXT_COLOUR,
+            font=("Segoe UI", 10),
             relief="flat",
             bd=0,
             highlightthickness=0,
-            padx="4p",
-            pady="3p",
+            padx="6p",
+            pady="4p",
             spacing1="1p",
-            cursor="arrow",
+            spacing2="1p",
+            cursor="xterm",
             insertwidth=0,
             takefocus=0,
             selectbackground=_SELECTION,
@@ -1027,7 +1058,7 @@ class _Window:
 
         style = ttk.Style(root)
         style.theme_use("clam")
-        groove = _SMALL_COLOURS[2]
+        groove = _SCROLL
         style.configure(
             "Live.Vertical.TScrollbar",
             background=groove,
@@ -1061,9 +1092,13 @@ class _Window:
         self._text.bind("<<Selection>>", lambda _: self._draw_small())
         root.update_idletasks()
         # Longer text goes on to the next line instead of being cut off.
-        self._line.configure(wraplength=self._line.winfo_reqwidth())
-        grips = (root, top, row, self._dot, self._title, self._line, self._meter)
-        for widget in grips:
+        self._wrap = self._line.winfo_reqwidth()
+        self._line.configure(wraplength=self._wrap)
+        # Bound to the window itself too (its margins are a grip), and what is
+        # bound there hears of every press in the window: `_gripped` tells
+        # the grips from the text and the buttons.
+        self._grips = (root, top, row, self._dot, self._title, self._line, self._meter)
+        for widget in self._grips:
             widget.bind("<ButtonPress-1>", self._gripped)
             widget.bind("<B1-Motion>", self._dragged)
             widget.bind("<ButtonRelease-1>", self._dropped)
@@ -1225,20 +1260,20 @@ class _Window:
             self._stay_on_screen()
         return not shown.news and now - self._over_since >= LIVE_WINDOW_END_SECONDS
 
-    def _stay_on_screen(self) -> int:
-        """Move the window up when what it shows made it reach under the screen.
+    def _stay_on_screen(self) -> tuple[int, int]:
+        """Move the window left and up when what it shows reached off the screen.
 
         Returns:
-            By how many pixels it was moved up; 0 when it fits.
+            By how many pixels it was moved left and up; 0 where it fits.
         """
         root = self._root
         root.update_idletasks()
-        bottom = _desktop(root)[3]
-        over = root.winfo_y() + root.winfo_reqheight() - bottom
-        if over <= 0:
-            return 0
-        root.geometry(f"+{root.winfo_x()}+{root.winfo_y() - over}")
-        return over
+        _, _, right, bottom = _desktop(root)
+        left = max(0, root.winfo_x() + root.winfo_reqwidth() - right)
+        up = max(0, root.winfo_y() + root.winfo_reqheight() - bottom)
+        if left or up:
+            root.geometry(f"+{root.winfo_x() - left}+{root.winfo_y() - up}")
+        return left, up
 
     def _set_open(self, open_: bool, keep: bool = True) -> None:
         """Open the whole transcript under the window's lines, or shut it.
@@ -1254,14 +1289,19 @@ class _Window:
             self._text_shown = self._tail_shown = ""
             self._fill(live.read_status() or {}, anew=True)
             self._text.see("end")
-            # Opened at the bottom of the screen it would reach under it.
-            self._lifted = self._stay_on_screen()
+            # Opened at the right or the bottom of the screen it would reach
+            # off it.
+            self._moved = self._stay_on_screen()
+            # The newest words use the width the window now has.
+            self._line.configure(wraplength=max(self._wrap, self._line.winfo_width()))
         else:
             self._more.pack_forget()
+            self._line.configure(wraplength=self._wrap)
             root.update_idletasks()
-            if self._lifted:
-                root.geometry(f"+{root.winfo_x()}+{root.winfo_y() + self._lifted}")
-                self._lifted = 0
+            left, up = self._moved
+            if left or up:
+                root.geometry(f"+{root.winfo_x() + left}+{root.winfo_y() + up}")
+                self._moved = (0, 0)
         self._draw_small()
         if keep:
             try:
@@ -1361,7 +1401,8 @@ class _Window:
         now = time.monotonic()
         for name, button in self._small.items():
             # Three places are shared: Pause with Resume, Copy all with Copy
-            # part (while something is selected), Show all with Show less.
+            # part (while something is selected), the arrow that opens the
+            # transcript with the one that shuts it.
             label = name
             usable = name in controls
             if name == BUTTON_PAUSE and BUTTON_RESUME in controls:
@@ -1456,27 +1497,48 @@ class _Window:
             live.request_pause()
         return ""
 
+    def _over_small(self, event: Any) -> None:
+        """Lighten a small button under the mouse, when it can be pressed."""
+        if str(event.widget.cget("state")) != "disabled":
+            event.widget.configure(bg=_SMALL_HOVER)
+
+    def _off_small(self, event: Any) -> None:
+        """Give a small button its own colour back when the mouse leaves it."""
+        event.widget.configure(bg=_SMALL_COLOURS[0])
+
     def _gripped(self, event: Any) -> None:
-        """Note where in the window the mouse took hold of it."""
+        """Note where in the window the mouse took hold of it, if on a grip.
+
+        A press on the opened text, its scrollbar or a button is told here
+        too (the window's own binding hears of all of them), and is theirs:
+        a drag there selects text or moves the scrollbar, not the window.
+        """
+        self._held = any(event.widget is grip for grip in self._grips)
         self._grip = (
             event.x_root - self._root.winfo_x(),
             event.y_root - self._root.winfo_y(),
         )
 
     def _dragged(self, event: Any) -> None:
-        """Move the window with the mouse."""
+        """Move the window with the mouse that holds it by a grip."""
+        if not self._held:
+            return
         x, y = event.x_root - self._grip[0], event.y_root - self._grip[1]
         self._root.geometry(f"+{x}+{y}")
         # Where it is put by hand is where it stays when the text is shut.
-        self._lifted = 0
+        self._moved = (0, 0)
 
     def _dropped(self, _: Any) -> None:
         """Keep the place the window was left at for the next session.
 
-        Moved up only to keep the opened transcript on the screen, it is the
+        Moved only to keep the opened transcript on the screen, it is the
         place it came from that is kept.
         """
-        place = f"{self._root.winfo_x()},{self._root.winfo_y() + self._lifted}"
+        if not self._held:
+            return
+        self._held = False
+        left, up = self._moved
+        place = f"{self._root.winfo_x() + left},{self._root.winfo_y() + up}"
         try:
             db.set_preference(PREFERENCE_AT, place)
         except Exception:

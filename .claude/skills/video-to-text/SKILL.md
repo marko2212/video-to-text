@@ -130,7 +130,8 @@ finished stretch of speech to a text file, a second or two after it was said. It
    text goes (`session.transcript`), that a small window on their screen shows it, with two
    bars for how loud the two sides are, and has
    Stop, Pause, Mark (only when they switched it on in the Settings box), Copy all and
-   Show all (the whole transcript opens in the window, to read back and copy), that the
+   Transcript ▼ (the whole transcript opens in the window, which grows wider for it, to
+   read back, select with the mouse and copy), that the
    window is left out of screenshots and screen sharing and is hidden and shown again
    with a shortcut (`Ctrl+Shift+Space` unless they set another), that it ends by itself after `session.quiet_stop_minutes` minutes
    without speech, that it costs about $1 per hour of speech and nothing in silence, and
