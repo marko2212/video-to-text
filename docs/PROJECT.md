@@ -55,7 +55,7 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 | `runs.py` | **One run, from a prepared recording to a saved history row** — on-screen context, the engine, the AI title, the cost, the row, then the discard of the saved parts — shared by the page and the command line; its results are left in a sink, one at a time (§3 Command line). Also the pre-run cost estimate and where a transcript goes beside its recording. Streamlit-free |
 | `cli.py` | **The command line** (`transcribe`, `estimate`, `latest`, `pending`, `history`, `rename`, `live`): arguments in, one JSON object out, progress on stderr; it checks what was asked and calls `runs.run` (or `live.run`). For `live` also: a session started apart (`--detach`), waited for (`--wait`), the test of the sound (`--check`), and the small window opened beside the session |
 | `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness, and whose each turn is: the microphone's or the speakers'), what a session starts with (`chosen_settings`: the page's Settings, `.env`, the app's own), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()` (which also ends a session after its quiet minutes), starting a session as its own process (`start_detached`, for the page and for `live --detach`) and reading that process's answer, the test of the sound (`check_sound`, and `check_process` for the page), and its History row (§3 Live transcript) |
-| `live_window.py` | **The small window of a running live session**: a process of its own that reads the session's status once a second and shows a dot, the time, the newest words and Stop; on top of other windows, left out of screen capture, never taking the keyboard. `view()` decides what is shown from a status and is what the tests look at; Tk from the standard library, Streamlit-free (§3 Live transcript) |
+| `live_window.py` | **The small window of a running live session**: a process of its own that reads the session's status once a second and shows one short row (a dot, the time, how loud the sides are, Copy all, Transcript ∨, pause, stop, three dots and ✕, all at the right; a menu at the dots or at a click with the right button), with the whole transcript under it once opened, as wide as the row until pulled wider (then growing to the left); on top of other windows, left out of screen capture, never taking the keyboard. `view()` decides what is shown from a status and is what the tests look at (`brief` and `shows_line` say what of it the row carries); Tk from the standard library, Streamlit-free (§3 Live transcript) |
 | `ask.py` | One chat request that answers a question from a transcript as it stands (the Live tab's question box); returns the text and a usage record. Streamlit-free |
 | `config.py` | **Pydantic Settings + every constant** (single source of truth): formats, models, paths, limits |
 | `audio.py` | ffmpeg helpers: `save_uploaded_file`, `to_wav` (mono 16 kHz), `to_preview` (small MP3 for the player) — UI-agnostic |
@@ -1654,7 +1654,10 @@ log of that night). What follows is why it is the way it is.
   that it is no longer there. Both skills say when and how.
 - **The small window has Pause, Mark and Copy all under its text; the copy goes
   through Windows' clipboard, not Tk's** *(2026-12-06, the owner asked for more
-  controls on it, "as in Cluely")*. The three that are reached for in the middle of a
+  controls on it, "as in Cluely")*. (Where they stand changed on 2026-12-07 at 22:23:
+  Pause is a sign in the short row, Mark and Copy all are over the opened
+  transcript; "Short, grey, round…" below. And at 23:50: Mark and Copy all are
+  in the row as well; "Everything at the right…" below.) The three that are reached for in the middle of a
   call without going to the page; all of them are always drawn, so the window keeps its
   size, and one that has nothing to do just now cannot be pressed (since that evening
   Mark is there only once it is switched on in the Live tab's Settings box: "Mark is
@@ -1779,6 +1782,33 @@ log of that night). What follows is why it is the way it is.
   page that is already running keeps the settings it read when it started, so the
   names reach sessions started from the page **after the app is started anew**; the
   command line reads them at once. Still **not measured** how much they help.
+  **The field is back since 2026-12-08 02:35** *(the owner at 23:50 the evening
+  before: "can we bring that back"; at 01:56: "what do you think, should we bring
+  this back from env to settings"; at 02:19: "put the names field back in
+  Settings")*. Why: with the names in `.env` alone, seventeen were given to every
+  session and nothing on the page showed it, and changing them before a meeting
+  meant opening a file and starting the app anew. Now **Names and terms to
+  recognise** is a text area in the Live tab's Settings box (closed until opened,
+  so still out of the way), as tall as its names, and it shows exactly what a
+  session is given: until it is changed, what `LIVE_KEYWORDS` names; once changed,
+  what was typed, kept as the `live_keywords` preference again
+  (`live.PREFERENCE_KEYWORDS`), stored on change. An emptied field is a choice
+  (no names, whatever `.env` gives), as with the languages. What is typed is read
+  by `live.typed_keywords`: commas, semicolons or new lines between the names,
+  each given once (capitals aside), and the field then shows them as kept. The
+  line over Start says how many are given ("17 names and terms"), so it is seen
+  without opening the box. `chosen_settings().keywords` is the box's, else
+  `.env`'s, for the page and the command line alike (`--keyword` still replaces
+  the list for one session, `--no-keywords` gives none); a change holds from the
+  next Start, with no restart, because the preference is read from the database
+  each time. **Why the old stored name again:** a `live_keywords` kept before
+  2026-12-06 comes back into the field, in sight and editable, which is what its
+  owner typed; the reason it was no longer read (names out of sight must not go
+  on being sent) is gone with the field in sight. His was not stored, so his
+  field shows the seventeen of `.env` and nothing is stored until he changes it.
+  The switch that once hid the field (`live_keywords_shown`) stays unread. A
+  running session's line does not say its names (the status does not carry
+  them). No names are in this repo: the tests use made-up ones.
 - **The pause that ends a paragraph can be changed while a session runs; nothing
   else can** *(2026-12-06 noon, the owner asked whether settings could be changed
   during a session)*. It is the one setting whose effect is seen only while the
@@ -1944,6 +1974,166 @@ log of that night). What follows is why it is the way it is.
   back when shut, as it already did upwards (`_stay_on_screen`, now both ways). A
   second window for the text was not built: one window is one thing to hide,
   move and leave out of captures.
+  **Short, grey, round, a little see-through, and pulled larger or smaller with
+  the mouse** *(2026-12-07 22:23, with a picture of his window and three of
+  another program's, Cluely: "I want it to look like this example… the main menu
+  very short, and on the Transcript button the transcript opens… this greyish
+  colour, this contrast suits me… the roundness that Claude Code has, this one is
+  too round… slightly transparent… the box that is always seen permanently
+  smaller… I want to spread it and shrink it with the mouse")*. **One short row
+  is what is always there:** the dot, for how long (the title's words are left
+  out while a session runs: `brief`), two thin bars for how loud the sides are,
+  ❚❚ / ▶, **Transcript ▼**, a red ■ and ✕; about 410 by 47 pixels on his screen,
+  where the window was about 400 by 130. Signs instead of the words Pause and Stop
+  are what makes the row short; ▶ is written larger, because at the buttons' size
+  every triangle of the font is a speck (tried: nine candidates in one picture).
+  **The newest words left the closed window:** he asked for the transcript under
+  its button only. The line under the row is there only while it says what is the
+  matter (`shows_line`: connecting, paused, the connection away, the end near, the
+  last words being finished, how it ended), so nothing a session has to tell is
+  lost, and a row that grows by a line is itself the sign. **The bars need no
+  words:** each is in the colour its side's name has in the opened transcript
+  (blue Them, green Me), grey while too quiet to count as speech. **Mark and Copy
+  all stand over the opened text**, where what they act on is. **Round:** Windows
+  11 rounds the window and draws the thin line around it (`round_corners`: DWM's
+  corner preference and border colour; where it cannot, the window is square with
+  the frame of before). Tk has no round button and draws curves unsmoothed, so a
+  button is a picture made pixel by pixel with its corners mixed by how much of
+  each pixel lies inside (`rounded`), its words over it; the radius is 0.28 of
+  the height, about what the buttons of Claude's app have. Such a button is never
+  switched off the way Tk does it (Tk draws a grid over the picture of a disabled
+  button): one that cannot be pressed is drawn fainter and does nothing (`_live`,
+  `_usable`). **See-through:** `-alpha` 0.93 (`LIVE_WINDOW_OPACITY`), measured
+  0.94 in a picture; more than that and the text over a busy screen is harder to
+  read. Windows still leaves the window out of captures (tried: with the switch
+  on, a capture of its place showed only what was under it). **Pulled with the
+  mouse:** open, the window has a size of its own, changed by its lower edge, its
+  right edge or the corner between them (`_pull_begun`, `_pulled`; the upper left
+  corner stays), never under the row's width and `LIVE_WINDOW_TEXT_LEAST_LINES`
+  (4) lines nor off the screen (`fitted`), kept as `live_window_size` and used the
+  next time it opens (`sized`); shut, it is as large as its row again. **Not
+  taken from that program:** the row and the panel as two separate boxes (one
+  window is one thing to hide, move and leave out of captures; the look of two
+  would need a second window or a colour made transparent, which cannot be
+  smoothed); moving and scrolling by keyboard (Ctrl with the arrows belongs to
+  editors); its question box (§5, still not built).
+  **The row's buttons at the left, every edge and corner pulls, and five smaller
+  things** *(2026-12-07 23:17, after he had tried that row in a session, with six
+  pictures: "all the buttons on one side, so that when I click Transcript I can
+  click the same place again… not that I chase it"; "from any corner, as in every
+  Windows application"; "Transcript in the place of Pause, so that Pause and Stop
+  are side by side, they are alike"; "the pause button nicer, it is too wide
+  between the two"; "this arrow empty, it then shows more clearly what it belongs
+  to"; "the scrollbar as in Claude, not as you made it"; "the red of Stop a little
+  gentler, pastel")*. **Why the button moved:** the row's buttons were packed at
+  the right, and the row is as wide as the window, so they went to the right by
+  nearly 400 pixels whenever the transcript opened. Now everything stands at the
+  left in one order (the dot, the time, the bars, **Transcript ∨**, ⏸, ■) and only
+  ✕ is in the corner, as on any window; the time has a least width
+  (`_TITLE_CHARACTERS`), so the buttons do not creep as the minutes grow. Tried:
+  the button is on the same pixel of the screen before and after opening. It
+  still moves in one case: a row that stands at the right or the lower edge of the
+  screen is moved inwards with the window when the transcript opens there
+  (`_stay_on_screen`), and back when it shuts. **Every edge and corner:** thin
+  strips stand around all the window shows (`_edge`: three points thick, each in
+  the colour of what it stands beside, a corner nine points long), each pulling the
+  sides it names; the sides not pulled stay, so a pull from the left or from above
+  moves the window's corner, and that place is kept as well (`live_window_at`,
+  taken from the pull itself: Tk says where a window is only once it has drawn it
+  there, which a first try showed). Windows' own resizing (`WM_NCHITTEST`) was not
+  used: in Tk every widget is a window of its own, and each would have to be
+  wrapped. The ◢ in the corner is gone: no window has one. **The scrollbar is
+  drawn here** (`_Scroll`: a canvas; the thumb's round ends are pictures made as
+  the buttons' are): ttk's cannot be round or thin. Its thumb is dragged, a click
+  above or under it turns a page, the wheel works as before; it has no arrows at
+  its ends (Claude's has small ones; not taken). **Signs:** the arrow is ∨ / ∧
+  (the names in the code and in every text: **Transcript ∨**; before, ▼), the
+  pause sign is ⏸ written a size larger (❚❚ had its bars far apart; seven
+  candidates were looked at in one picture), Stop is `#d9797b` where it was
+  `#d1373a`. Pause may leave the row later (his word: "we will see"). (The side
+  changed again at 23:50: the next decision.)
+  **Everything at the right and the window grows to the left; Copy all in the row;
+  the signs drawn; a menu at a right click** *(2026-12-07 23:50, after he had used
+  the row of 23:17, with pictures of it and of the Settings box: "put Copy all in
+  the row, between Transcript and the loudness"; "can you centre this pause button
+  nicely, I do not know why it came out low"; "stick all of it to the right, so
+  that when I expand and shrink the transcript not even this X at the far right
+  jumps"; "a settings on a right click, or some settings there, so that I can poke
+  at some options from the settings directly from the menu… what I would surely
+  put there is keep the small window out of screenshots… and beside it the
+  shortcut… and when you hover over the X, that it can be switched on again with
+  Ctrl+Shift+Space")*. **The corner that stays is the upper right one.** With
+  everything at the left (23:17) the buttons stood still, but ✕, alone in the far
+  corner, went away by as much as the window grew. Now everything is packed at the
+  right (the dot, the time, the bars, Mark when it is on, Copy all, Transcript ∨,
+  pause, stop, ✕) and the window keeps its upper right corner whatever changes its
+  width: opening and shutting (`opened_at`), Mark coming into the row, a title
+  longer than a time (`_refit`). What is kept from one session to the next is that
+  corner (`live_window_corner`; `live_window_at`, the upper left one, is read only
+  where no corner is kept yet): where the upper left corner of a row is depends on
+  how wide the row happens to be, where the right one is does not. The window goes
+  to its new size and place in one step (the size its parts ask for is known
+  before the transcript is put in), so it is not drawn at the old place first. With
+  no room to the left or under it the opened window is moved, and moved back when
+  it is shut; opened at the bottom of the screen the row therefore still goes up
+  with it. Where the window is, is tracked in the code (`_at`): Tk says where a
+  window is only once it has drawn it there.
+  **Copy all in the row**, between the bars and Transcript ∨, so it works shut as
+  well; Mark, when on, left of it. Nothing stands over the opened text any more
+  (the strip of tools is gone, and the opened window is 36 pixels lower for it).
+  The row is 527 pixels wide here where it was 422: the price of one more button
+  with words on it.
+  **The signs are drawn into the buttons' pictures** (`sign`, `signed`: two bars,
+  a triangle, a square, a share of the button's height, placed to the pixel).
+  Written as letters they sat where the font puts them: ⏸ in Segoe UI Symbol stood
+  low, and no padding moves a letter by one pixel. ⏸, ▶ and ■ stay in the code as
+  the names of the buttons' faces.
+  **The menu is a window of the app's own, not Tk's menu.** Windows closes a menu
+  when its owner loses the keyboard, and this window never has it (it must not
+  take it from the call's chat), so a system menu would either not close or take
+  the keyboard to be able to. `_Menu` is a small frameless window like the main
+  one (never the keyboard, out of captures when the main one is, round): it opens
+  under the mouse and closes at a choice, at a press on the row, or once the mouse
+  has been off it for `LIVE_WINDOW_MENU_AWAY_SECONDS`. Tried: neither it nor the
+  hint took the keyboard when shown. In it: **Keep out of screenshots and screen
+  sharing** and **Mark button** (the two switches of the Settings box, kept in the
+  same place: the window follows them at once, and the open page at its next draw,
+  for which the page now writes them into its boxes at every draw and not only at
+  the first), **Hide the window** with the shortcut beside it (**Close the
+  window** where nothing would bring it back), **Reset size and place**. A switch
+  leaves the menu open, to show that it took. Not in it, on purpose: what a
+  session cannot change while it runs (the languages, the delay, who speaks, the
+  microphone), and the shortcut itself (it is registered when the window starts).
+  Thought of and left for his word: the pause that ends a paragraph (a running
+  session does follow it), the size of the text, how see-through the window is.
+  **The hint** (`_Hint`): the mouse resting on ✕ for `LIVE_WINDOW_HINT_MS` shows
+  "Hide · Ctrl+Shift+Space shows it again" (or that it closes, where it does); on
+  the pause and stop signs their names, since they have no words.
+  **Three dots for the menu, the arrow drawn, the bars of pause further apart, the
+  opened transcript as wide as the row** *(2026-12-08 01:54, with two cut-outs of
+  his window: "place this little line by Transcript a little better, and these two
+  lines for the sound a little further from each other, a little; add three
+  upright dots as settings, a click on which gives what a right click anywhere on
+  this row gives; and when it first comes up, let the width of the palette be the
+  width of the row")*. **The dots** (`BUTTON_MENU`, between Stop and ✕, flat as ✕
+  is and lighter under the mouse): a right click is found only by whoever thinks
+  of it. From them the menu drops under the button with its right side in line
+  with the button's (`popup_under`), as a menu does anywhere, not under the mouse
+  as at a right click; the mouse resting on the dots has not left the menu
+  (`_menu_by`), and a second click on them closes it. **The arrow** after
+  "Transcript" was a letter (∨), small and at the foot of the other letters: it is
+  now drawn into the button's picture like the other signs (`sign` with a place,
+  `beside`: spaces after the word move it left by what the arrow takes, so the
+  two together stand in the middle; a little under the button's middle, where
+  the middle of the letters is). `BUTTON_OPEN` and `BUTTON_SHUT` still end with ∨
+  and ∧: `_enable` takes the arrow off the words and draws it. **The bars of
+  pause**: `_PAUSE_GAP` 0.5 of the sign's height where it was 0.34 (six pixels
+  between bars of three here, four before; the count of pixels must leave the
+  sign in the middle, so it moves by two). **The width**: opened for the first
+  time (nothing kept in `live_window_size`, or after Reset) the window is as wide
+  as its row and grows only down; `LIVE_WINDOW_TEXT_CHARACTERS` (84 characters,
+  about 800 pixels) is gone. Pulled wider it comes back that wide and grows to
+  the left as before. The row is 549 pixels here with the dots (527 before).
   **The shortcut** (`hotkey.py`: read and written as text, no Windows in it;
   `live_window.Shortcut`: `RegisterHotKey` in a thread of its own, which only counts
   the presses): `Ctrl+Shift+Space` unless Settings names another or none. Not
@@ -2206,6 +2396,19 @@ log of that night). What follows is why it is the way it is.
   open one is read from SQLite. Every rerun used to fetch and render all transcripts
   (1.6 MB of text at 104 rows). Measured with 104 synthetic rows: **281 ms → 14 ms per
   rerun** server-side, and 0 instead of 104 text boxes sent to the browser.
+- **History is searched in Python, not with SQLite's `LIKE`** *(2026-12-07, the owner:
+  "a search here on History, and sorting by date ascending and descending")*.
+  SQLite's own `lower()` and `LIKE` fold only a to z: "četvrtak" would not find
+  "ČETVRTAK", nor Cyrillic its capitals, and his transcripts are Serbian in both
+  scripts. So the query calls a function registered for it (`has_all` in
+  `db.list_transcriptions`: every word typed, casefolded, somewhere in the file name,
+  the title, the model, the date or the transcript), and the query's text is fixed:
+  nothing typed is put into it. The transcripts are read only while something is
+  searched for, so an empty search costs what the list cost before. **Sort by date**
+  turns the same list round (oldest first). Neither choice is kept between visits:
+  History opens as it always did, newest first and whole. On his own History the
+  page found 9 of 333 entries for a model's name and all 333 again once the box was
+  emptied (counts only were looked at).
 - **Model dropdowns say what each option is** *(2026-09-29, the owner's request)*: the
   OpenAI models show release year, strength and price per minute
   (`TRANSCRIPTION_MODEL_NOTES`), and the local list is labelled "Local Whisper
@@ -2544,8 +2747,9 @@ log of that night). What follows is why it is the way it is.
   own **Settings** box, first on the tab and closed until opened, the pause (changed
   there while a session runs too) and the microphone included, with a switch that
   puts Mark in the small window (off unless it is switched on); the page has no field
-  for names any more (`LIVE_KEYWORDS`, `--keyword`), and the form over Start opens
-  with one short line. **Since 2026-12-07** (the day of the first whole meeting on
+  for names any more (`LIVE_KEYWORDS`, `--keyword`; **back in the box since
+  2026-12-08**, showing what is given and kept once changed), and the form over
+  Start opens with one short line. **Since 2026-12-07** (the day of the first whole meeting on
   it, 42:51): a paragraph ends at the pause that is set or where the other side
   takes over, not where a turn was cut for its length, and one that goes on ends
   where a sentence does from 30 s on; the small window has a thin frame, opens to
@@ -2553,6 +2757,17 @@ log of that night). What follows is why it is the way it is.
   wheel, a part selected with the mouse and copied with **Copy part**), is hidden and shown with a shortcut
   (`Ctrl+Shift+Space` unless Settings names another), and its absence from
   screenshots and screen sharing is a switch in the Live tab's Settings box.
+  Since that evening (22:23, 23:17 and 23:50) the window is one short row with
+  everything at the right (the dot, for how long, two thin bars, **Copy all**,
+  **Transcript ∨**, drawn signs for pause and stop, three dots, ✕), grey, a little
+  see-through, with round corners and round buttons; the transcript drops down
+  under the row, as wide as the row until it is pulled wider (then growing to the
+  left), so that the row's buttons and ✕ stay where they are, with a thin
+  scrollbar with a round thumb; the opened window
+  is pulled larger or smaller with the mouse by any side or corner and comes back
+  that size; the three dots, or a click with the right button on the row, open a menu (out of
+  screenshots, the Mark button, hide, size and place), and the mouse resting on ✕
+  says which shortcut shows the window again.
 - **Settings on a tab of their own** *(2026-12-06)*: Transcribe, Live, History,
   Settings; no sidebar. The key, the AI title, Serbian in Latin script (a switch
   there now, before `SERBIAN_LATIN`) and the working files: what holds for the whole
@@ -2647,7 +2862,8 @@ log of that night). What follows is why it is the way it is.
   the transcript's script (one retry), and saved rows can be (re)titled from History
 - **Persistent history** (SQLite): browse, re-download TXT/SRT, delete; from the command
   line `history` lists it and `rename` gives a renamed or moved recording's rows its new
-  name *(2026-11-17)*
+  name *(2026-11-17)*; **Search** (every word typed, in a name, a title, a model, a date
+  or a transcript, any case) and **Sort by date**, newest or oldest first *(2026-12-07)*
 - **Working copies clear themselves** — uploads and extracted audio over a day old are
   deleted when the page is opened *(2026-09-30)*; the sidebar shows the space working
   files take, with the button to delete them now *(2026-10-03)*
@@ -2766,7 +2982,34 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       where a sentence does; is one that runs to a minute too long to read); the
       wheel and the scrollbar in the opened text with a real mouse; the shortcut with
       real keys, in Teams; whether the others see the window when he shares his
-      screen.
+      screen. **Since 22:23 the same evening also the window's new look** (§3, "Short,
+      grey, round…"): whether a row without the newest words and with signs for
+      Pause and Stop suits him in a call; whether 0.93 is the right see-through;
+      pulling the edges with a real mouse; and the row and the panel as two separate
+      boxes, as in the program he showed, if one box is not what he meant. **And
+      since 23:17** ("The row's buttons at the left…"): which version he likes
+      better, from the page that shows versions 1 to 4 side by side
+      (`video-to-text - Slike\Verzije prozorcica\Verzije.html`, outside the
+      repository); whether Pause stays in the row ("we may throw it out later"); and,
+      if the row at the edge of the screen still makes him chase the button, the
+      panel opening upwards there instead of the window moving. **And since 23:50**
+      ("Everything at the right…"): whether the row is too long now with Copy all
+      in it (549 pixels here with the three dots of 2026-12-08, 527 without them,
+      422 before); the menu with a real mouse (whether 0.8 s
+      off it is too soon or too late to close); what else he wants in the menu
+      (recommended next: the pause that ends a paragraph; then the size of the text
+      and how see-through the window is); the names' field **is back** in the Live
+      tab's Settings box since 2026-12-08 02:35 (his "go" at 02:19; journal part 3
+      of that day): for him to look at it on his page, and to say whether the line
+      over Start should name the count; and **a
+      functional specification of the whole product** (he asked whether there is
+      one to rebuild the app from: there is not, as one document. On 2026-12-08 he
+      doubted putting it into this repository, which is public: "whoever takes it
+      can copy the whole application". Recommended then: write it, **outside this
+      repository** (in the private workspace repository), since the code and this
+      journal are public already and the specification would only make a copy
+      easier; whether the repository itself stays public is his call. Not
+      written).
       What the meeting showed is in "The first real use of the live transcript" below
       ("Seen on 2026-12-07"). What was recommended, in the order it was to be built:
       1. *"How were the paragraphs and sentences made, does it make sense?"* Three
@@ -3672,6 +3915,319 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 
 ## 6. Journal
 
+### 2026-12-14 — Everything since 2026-12-06 pushed, so that the work laptop gets the Settings tab
+
+Personal laptop, from 09:56. The owner asked whether the last work had gone to
+GitHub, because on his work laptop the last tab was not Settings. It had not:
+GitHub and that laptop stood at `f432a57` of 2026-12-05 20:39, when the settings
+were still in the sidebar. His word after the answer: "yes, push".
+
+- **Committed and pushed:** the three earlier commits and the seventeen files of
+  2026-12-07 (parts 5 and 6) and 2026-12-08 (parts 1 to 3), no new code.
+- **Two commits rebuilt before the push:** the tests used the name of a real company
+  as an example of a name to recognise, and this repository is public. It is
+  "Contoso" now, also in the two commits that were not yet pushed, so their hashes
+  changed: `0e9c3e8` (was `e0f2226`) and `93276ce` (was `a7f772e`); the entries
+  below name the new ones. Nothing else in them changed (compared tree with tree).
+- **Read before the push, by patterns and not line by line:** all the text that was
+  not public yet: no keys, no addresses, no names of people, no private folders.
+- **Checked:** `ruff check`, `ruff format --check` and 892 tests, with and without
+  ffmpeg.
+- **On the other laptop:** `git pull` and the page started again. `pyproject.toml`
+  and `uv.lock` did not change, so nothing is to be synced.
+
+### 2026-12-08 (part 3) — The names' field back in the Live tab's Settings box
+
+Personal laptop, from 02:19 to 02:39, right after the session was compacted. The
+owner: "put the names field back in Settings" (his "go" to the recommendation of
+part 2).
+
+- **Built** (§3, the paragraph on the names, "The field is back since 2026-12-08
+  02:35"): `live.py` (`PREFERENCE_KEYWORDS`, `typed_keywords`, `chosen_settings`
+  reads the stored names before `.env`'s), `app.py` (a text area in
+  `render_live_settings` under the languages and the delay, `_save_live_keywords`,
+  the count in the line over Start through `_live_choices`), `cli.py` (the help of
+  `--keyword`), a comment in `config.py`. Tests: the three that said "from `.env`
+  only" rewritten (`test_live.py`, `test_cli.py`, `test_app_live.py`), two new
+  ones (how typed names are read; an emptied field means none and is kept), the
+  box's test names the text area, and the History test that said the page has no
+  text box now names this one. 892 in all (890 before).
+- **Looked at first, read-only** (`names_prefs.py`, counts only): his `.env` names
+  17, and no `live_keywords` is stored in his database, so reading that
+  preference again brings nothing old back for him.
+- **Tried** on the scratch copy's own page (port 8765, scratch data, no key, 17
+  made-up names): the field shows them all on two lines; "; teams;Blue Lagoon"
+  typed at the end and applied gave 18 (the repeated one dropped, semicolons read
+  as commas), and the line over Start said "18 names and terms"; no exception.
+- **In his checkout since 02:35**, copied while his page was open in the Browser
+  pane and no session or window was running. His page, by structure only: the
+  field is there with 17 items, not disabled, the line over Start says "17 names
+  and terms", four tabs, no exception; nothing was stored by looking (checked
+  again with `names_prefs.py`).
+- **Checked:** `ruff check`, `ruff format --check` and 892 tests in the copy, with
+  and without ffmpeg; in the checkout the lint and the four changed test files
+  (363), and the code compared file by file with the tested copy (the same).
+- **Docs:** README (the box, the `live` row, the `.env` keys), `.env.example`, the
+  skill, `docs/live-mode-spec.md`.
+- **Not covered:** no real session was started with the field (no OpenAI call),
+  so that the typed names reach the model is known from the tests' fake start
+  only; how much names help is still not measured.
+- **Where it stands** (written at 02:39): **not committed**: seventeen files since
+  `93276ce` (parts 5 and 6 of 2026-12-07 and the three parts of today together);
+  three earlier commits not pushed. **Waiting for him:** the word to commit;
+  where the specification goes, if anywhere; the window in a real session with a
+  real mouse. The check script and a picture of the field are in
+  `research_notes\Live review 2026-12-05\first-meeting-2026-12-07\`.
+
+### 2026-12-08 (part 2) — Three dots for the menu, the arrow drawn, the bars of pause further apart, the opened transcript as wide as the row
+
+Personal laptop, from 01:54 to 02:13, right after the session was compacted. The
+owner, with two cut-outs of his window (the Transcript button, the pause sign):
+the arrow by Transcript placed better; the two bars of pause a little further
+apart; three upright dots, as settings, that give what a right click on the row
+gives; opened for the first time, the transcript as wide as the row. And a doubt,
+not a task: if the specification goes into `docs` in the repository, whoever takes
+it copies the whole application; "you have a journal of all you did, maybe that is
+in the repository too". At 01:56: "what do you think, should we bring this [the
+names] back from env to settings". At 02:10: "document at the end, then I
+compact".
+
+- **Built** (§3, "Three dots for the menu, the arrow drawn…"): `live_window.py`
+  (`BUTTON_MENU` and its sign, `_ARROWS`, `beside`, `sign` and `signed` with a
+  place, `_smooth`, `_sign_tall`, `popup_under`, `_menu_pressed`, `_menu_by`, the
+  hint over the dots, `_PAUSE_GAP` 0.5, the opened width from the row),
+  `config.py` (`LIVE_WINDOW_TEXT_CHARACTERS` removed), two new tests of the window
+  and the test of the pause sign rewritten for the wider gap. README, the skill
+  and the spec's log say the same.
+- **Tried** in the scratch copy on made-up data (`window_try.py`, generated
+  events, a pretended place of the mouse): the row reads dot, time, loudness,
+  Copy all, Transcript, pause, stop, dots, ✕ and is 549 by 46 pixels (527 before);
+  opened with nothing kept it is 549 by 467, its right corner where it was and
+  nothing in the row moved; the dots open the same four lines as a right click,
+  the menu's right side in line with theirs and 5 pixels under them; it stays
+  while the mouse is on the dots (1.4 s), a second click closes it, it closes
+  once the mouse is off both, and a right click on the dots opens it too; the
+  hint over the dots says "Settings"; everything the try of 00:05 checked still
+  holds (the corner kept, the switches, out of a capture: 2,982 points, two
+  windows; neither popup took the keyboard). Looked at in the pictures, enlarged
+  four times: the arrow stands beside the word at the height of the middle of
+  the letters, the bars of pause are three pixels wide and six apart.
+- **Found on the way:** the dots first drawn (radius 0.14 of the sign, 0.36
+  apart) ran into one line; the test written for them caught it, and their
+  distance is now never less than their size and two pixels.
+- **His own kept size** (read-only, `window_prefs.py`): `527,467`, the old row's
+  width, so his window already opens as wide as the row (549 now, the least);
+  nothing of his was changed.
+- **Answered, nothing built:** the repository is public (MIT licence), and
+  `docs/PROJECT.md` with this journal and all decisions is in it and pushed up to
+  2026-12-07. Recommended: write the specification, but outside this repository
+  (the private workspace repository); the code and the journal already give a
+  copier more than a specification would, so if copying is the worry, the lever
+  is the repository being public, not the specification. The names: recommended
+  again, the field back in the Live tab's Settings box, waiting for his "go".
+  §5, "Waiting for the owner".
+- **Slip:** once more a script with `\n` in it went through a Bash heredoc (the
+  patch of the try script; it did what it should, the try ran from it).
+- **Checked:** `ruff check`, `ruff format --check` and 890 tests in the copy, with
+  and without ffmpeg; in the checkout the lint and the window's, the live page's
+  and the database's tests (105); his page loads with four tabs and no exception
+  (structure only). The app had been started anew at 01:49; no session and no
+  window was running during the copy.
+- **Where it stands** (written at 02:13): in his checkout since 02:08, **not
+  committed**: twelve files since `93276ce`; three earlier commits not pushed.
+  The card for `docs/SPEC.md` of 00:15 was never started and named the place he
+  now doubts: withdrawn at 02:13; a new one once he says where. **Waiting for
+  him:** the word to commit;
+  his "go" for the names' field; where the specification goes, if anywhere; the
+  window in a real session with a real mouse. Where things are: the try and its
+  pictures in `research_notes\Live review 2026-12-05\first-meeting-2026-12-07\`
+  (version 5's in `archive\2026-12-08_0005\`); `Verzije.html` (versions 1 to 6)
+  and his two pictures of 01:54 in `video-to-text - Slike\`.
+
+### 2026-12-08 — Everything at the right and the window grows to the left; Copy all in the row; drawn signs; a menu and a hint
+
+Personal laptop, from 23:50 on 2026-12-07 to 00:14. The owner, after the session
+was compacted, with seven pictures (the dictation's field with a sentence misheard,
+his window of part 6 open, its pause button, the Live tab's Settings box and two of
+its fields): Copy all into the row, between Transcript and the loudness; the pause
+sign centred; everything stuck to the right, so that ✕ does not jump when the
+transcript opens and shuts; a settings on a right click, with the switch for
+screenshots and the shortcut, and the shortcut said over ✕; "think what else of
+the settings you would add there"; whether the pictures of Cluely are kept; what
+was taken out (the names), was that its purpose and can it come back; how Claude's
+dictation corrects itself. While it was being built: is all he says kept as a
+functional specification of the whole product, to rebuild it from with an AI.
+
+- **Built** (§3, "Everything at the right and the window grows to the left…"):
+  `live_window.py` (the row packed from the right, `opened_at`, `from_corner`,
+  `_put`, `_corner`, `_refit`, `sign` and `signed`, `_Popup` with `_Menu` and
+  `_Hint`, `menu_lines`, `close_hint`, `popup_at`, `_follow_settings`), two
+  constants in `config.py`, three help texts in `app.py` and its two boxes written
+  at every draw; four new tests of the window, the tests of the drag and of the
+  pulls rewritten for the corner, one of the page extended.
+- **Tried** in the scratch copy on made-up data (`window_try.py`: generated
+  events, and a pretended place of the mouse for the menu, no real mouse moved):
+  nothing in the row moves on the screen when the transcript opens and shuts, ✕
+  included (each part's place compared); the window grew 272 pixels to the left
+  and its upper right corner stayed; Mark from the menu comes into the row left of
+  Copy all and the row grows to the left; the switch for screenshots from the menu
+  reaches Windows at once, and a capture of the window's and the menu's places is
+  the sheet alone (2,946 points, two windows); the menu stays under the mouse and
+  closes 0.8 s after the mouse left, at a press on the row, and at Hide; neither
+  the menu nor the hint took the keyboard; the hint over ✕ comes after its delay
+  and names the shortcut; a drag and pulls keep the corner, and the next session's
+  row would stand where this one shuts; at the left of the screen the opened
+  window is moved right by 242 pixels and back; Reset puts it 24 pixels from the
+  work area's corner with nothing kept; the longer title at the end grows the row
+  to the left. The row is 527 by 46 pixels here, the opened window 799 by 467.
+- **Found by the first run of the try:** nothing in the code. The try's picture of
+  the menu came after the menu had closed itself (the real mouse was not on it),
+  so the try now says where the mouse is taken to be.
+- **Answered, nothing built:** the pictures of Cluely are kept (three of 22:23 in
+  `video-to-text - Slike`, each with a row in its README). The names: as in part 3
+  of 2026-12-07; seventeen are in his `.env`, and the app was started anew at
+  23:39, so sessions started from the page since then send them. The dictation: as
+  in part 3; asked of the documentation again, nothing new is documented. The
+  specification: §5, "Waiting for the owner".
+- **Slips:** twice more a script with a backslash in it went through a Bash
+  heredoc (both did what they should; the results were looked at); a command with
+  `rm` on a relative folder was refused by the harness, and the pictures went to a
+  new folder instead.
+- **Checked:** `ruff check`, `ruff format --check` and 888 tests in the copy, with
+  and without ffmpeg; in the checkout the lint and the window's, the live page's
+  and the database's tests (103); his page loads with four tabs and no exception
+  (structure only).
+- **Where it stands** (written at 00:14): in his checkout since 00:09, **not
+  committed**: twelve files since `93276ce` (parts 5 and 6 of 2026-12-07 and this
+  entry together); three earlier commits not pushed. No session and no window was
+  running during the copy. **Waiting for him:** the word to commit; the window of
+  this version in a real session with a real mouse (the menu most of all); whether
+  the names' field comes back; whether `docs/SPEC.md` is to be written; and what
+  was waiting before (which version he prefers, whether Pause stays in the row).
+- **After that, to 00:15, and at 01:09** (his word then: "document everything you
+  did, and then we compact"): the specification was put to him as a session of its
+  own (a card in the app, "Funkcionalna specifikacija aplikacije (docs/SPEC.md)":
+  only that one file, from the code first, no commit; nothing runs until he starts
+  it). Four pictures of this version were sent to him, and the reply ended with one
+  question, **not answered yet**: should the names' field come back to the Live
+  tab's Settings box. Recommended next for the window's menu, not built: the pause
+  that ends a paragraph, then the size of the text and how see-through it is. Said
+  to him as different from what he may expect: the menu does not close at a click
+  elsewhere (the window never has the keyboard) but when the mouse leaves it; at
+  the bottom of the screen the row still goes up when the transcript opens; the
+  shortcut is shown in the menu, not changed there. Where things are for the next
+  session: the try and its pictures in `research_notes\Live review
+  2026-12-05\first-meeting-2026-12-07\` (version 4's in its `archive\`); the
+  owner's pictures and `Verzije.html` (versions 1 to 5) in `video-to-text - Slike\`;
+  the scratch copy this was built in is temporary and need not be kept.
+
+### 2026-12-07 (part 6) — The row's buttons at the left, every edge and corner pulls, a hollow arrow, a drawn scrollbar, a softer red; the versions side by side
+
+Personal laptop, from 23:17. The owner, after a session with the row of part 5,
+with six pictures (his window open, its row over another window, the pause button,
+the full arrow, a hollow arrow and Claude's scrollbar as models): the window is to
+be pulled from any side and any corner, as every Windows application; all the
+row's buttons on one side, so that Transcript is clicked in the same place open and
+shut; Transcript where Pause was, Pause beside Stop; a nicer pause sign (it may
+leave later); the arrow hollow; the scrollbar as in Claude; Stop in a gentler,
+pastel red; and pictures of the versions of the window kept as version 1, 2, 3, so
+that he can compare them tomorrow. At 23:25, while it was being built: "document
+everything at the end, and then we compact".
+
+- **Built** (§3, "The row's buttons at the left, every edge and corner pulls…"):
+  `live_window.py` (the row's order and side, `_edge`, `_edge_row`, `_pulled` for
+  eight directions, `_Scroll` with `thumb` and `scrolled_to`, the signs, the red),
+  the help texts in `app.py`, a comment in `config.py`; one new test (the
+  scrollbar's thumb) and the test of pulling rewritten for all sides.
+- **Tried** in the scratch copy on made-up data (`window_try.py`): the button that
+  opens the transcript is on the same pixel before and after; the order in the row
+  is Transcript, pause, stop; a generated drag on each of the eight edges and
+  corners changes only the sides it names; the thumb dragged up turns the text up
+  and a click under it turns a page; the rest as in part 5 (also the capture with
+  the switch on: the sheet alone, 5,369 points). **Found by the try:** the place
+  kept after a pull from the left was the old one, because Tk had not yet drawn the
+  window where it was told; the place is now taken from the pull. The row is 422
+  by 46 pixels here (410 in part 5: the edges and the time's least width).
+- **The versions:** `video-to-text - Slike\Verzije prozorcica\Verzije.html`, beside
+  the prompts' file and outside the repository: versions 1 (12:24), 2 (20:24), 3
+  (22:40) and 4 (23:24), each with what changed, pictures of the try and his own
+  screenshots. The window before 12:24 was never photographed. His six pictures of
+  23:17 are kept and listed in that folder's README.
+- **Not done, and said to him:** a row that stands at the right or lower edge of
+  the screen still moves with the window when the transcript opens there; the
+  scrollbar has no arrows at its ends.
+- **Checked:** `ruff check`, `ruff format --check` and 884 tests in the copy, with
+  and without ffmpeg; in the checkout the lint and the window's, the database's and
+  the page's tests (136); his page loads with no exception (structure only).
+- **Where it stands** (written at 23:29, before the owner compacts the session):
+  in his checkout since 23:28, **not committed**: eleven files since `93276ce`
+  (parts 5 and 6 together: seven of code and tests, four of docs); three earlier
+  commits not pushed. Nothing running, nothing half done. The workspace's files
+  (the rule about pictures, the playbook, the private skill, its journal) are
+  committed and pushed. **Waiting for him:** the word to commit; to start the app
+  anew once (the names of part 3); the window of version 4 in a real session with
+  a real mouse (a window that is already open keeps the old code); which version he
+  prefers; whether Pause stays in the row.
+
+### 2026-12-07 (part 5) — The window as one short row, grey, round, a little see-through, pulled with the mouse; History searched and sorted
+
+Personal laptop, from 22:23, after the session was compacted. The owner, with five
+pictures (his window open and paused, the History tab, three of another program,
+Cluely): the opened window is to be spread and shrunk with the mouse; History is to
+have a search and a sort by date, ascending and descending; the window is to look
+like that program's (a very short main row, the transcript under the Transcript
+button, its grey and its contrast, round as Claude Code is and no rounder, a little
+transparent, the box that is always seen permanently smaller), with whatever else
+of it is useful; and the pictures he sends are to be kept on this computer, those of
+other programs above all, and medical reports too (the picture stays here, what was
+read from it may go to GitHub).
+
+- **The window** (§3, "Short, grey, round, a little see-through…"): one row that is
+  always there (about 410 by 47 pixels here, against about 400 by 130), the line
+  under it only while something is the matter, Mark and Copy all over the opened
+  text, Windows 11's round corners and line, buttons as smoothed pictures, 0.93 of
+  its own colour, and the opened window pulled by its lower edge, right edge or
+  corner and kept that size (`live_window_size`). `config.py`
+  (`LIVE_WINDOW_OPACITY`, `LIVE_WINDOW_TEXT_LEAST_LINES`), `live_window.py`, two
+  help texts in `app.py`, four new tests.
+- **History** (§3, "History is searched in Python…"): `db.list_transcriptions(search,
+  oldest_first)`, `db.count_transcriptions`, a Search field and Sort by date on the
+  tab (`HISTORY_ORDERS`), two new tests.
+- **Tried** in a scratch copy on made-up data (`window_try.py`, rewritten): the
+  window is see-through now, so a picture of its place would carry what lies under
+  it; the try puts a plain sheet of its own under the window and keeps a picture
+  only when the sheet's colour is in all four corners (one picture was rightly
+  dropped: something else stood in a corner). Seen in the pictures: the row, the
+  paused row with its line, the opened window, a selection by a drag, the window
+  pulled smaller and at its least, stopping, ended. By the generated mouse: a drag
+  over the text selects, by the title it moves, the corner changes both sides, the
+  lower edge the height, the right edge the width, never under 410 by 214 nor off
+  the screen, and the size comes back when it is opened again. **With the capture
+  switch on, a capture of the window's place showed the sheet alone** (5,520
+  points looked at): Windows leaves a see-through, rounded window out as it did the
+  square one. The wheel, Copy part, the shortcut and ✕ hold as before.
+- **Not taken from that program**, and why, is in the decision. Its two separate
+  boxes are the one thing he may have meant and did not get; it is in §5 for him to
+  say.
+- **Pictures he sends are kept from now on** (his rule of today, written into the
+  workspace's shared rules and its Claude playbook, "Slike iz razgovora"): this
+  project's are in `video-to-text - Slike\` beside the prompts' file, outside the
+  repository, with a list of what each showed and what was taken from it. The
+  sixteen earlier pictures of this session were copied there as well, by the time
+  they were sent.
+- **A slip, the fourth of the day:** two small scripts with `\n` in their strings
+  went through a Bash heredoc again (one was run and did what it should, one was
+  deleted unrun); the rest were written with Write. Nothing was damaged.
+- **Checked:** `ruff check`, `ruff format --check` and 883 tests (877 and six new)
+  in the copy, with and without ffmpeg; in the checkout the lint and the window's,
+  the database's and the page's tests (135); his page loads
+  with no exception and its History has the two new fields (structure and counts
+  only).
+- **Where it stands:** in his checkout, **not committed** (seven files of code and
+  tests, four of docs, since `93276ce`); three earlier commits still not pushed. A
+  window that is already open keeps the old code; the next session starts the new
+  one, and the page needs no restart for History. Nothing running.
+
 ### 2026-12-07 (part 4) — The window after he used it: selecting works, clearer borders, a drop-down button, a wider text
 
 Personal laptop, from 20:19. The owner, with a picture of the window open during a
@@ -3709,8 +4265,8 @@ button; the text can be much wider than the small window.
   structure only).
 - **Where it stands** (written at 21:24, before the owner compacted the session; his
   "dokumentuj sve" and then "comituj"): committed with this entry (eight files since
-  `e0f2226`: four of code, four of docs). **Not pushed:** three commits now
-  (`ebc2e74`, `e0f2226` and this one); the push waits for his word. Nothing running,
+  `0e9c3e8`: four of code, four of docs). **Not pushed:** three commits now
+  (`ebc2e74`, `0e9c3e8` and this one); the push waits for his word. Nothing running,
   nothing half done; the workspace's files (the private skill, two playbooks, its
   journal) are committed and pushed (`2d79a4e`). **Waiting for him:** to start the
   app anew once (the names, part 3); the window with a real mouse on the next

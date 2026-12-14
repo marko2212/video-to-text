@@ -38,10 +38,11 @@ default, the AI title when a session ends, History as the
 last tab (the log's second line); and later that morning the pause that ends a
 paragraph as a setting, Pause and Mark, the settings on a tab of their own (the log's
 second line). All three were committed together on the owner's word of 2026-12-06
-10:55 (one commit: they changed the same files); the push waits for his word. Added at
-noon of 2026-12-06 and not committed yet: how loud each side is, the pause changed
-while a session runs, the names kept and hidden, a test of the sound that moves (the
-log's first line).
+10:55 (one commit: they changed the same files). Added from noon of 2026-12-06 to
+2026-12-08: how loud each side is, the pause changed while a session runs, a test of
+the sound that moves, the small window in its versions 2 to 6, the names' field in the
+Live tab's Settings box (the log's lines from there on). All of it was committed and
+pushed on the owner's word by 2026-12-14.
 
 **What is left is the owner's** (PROJECT.md §5, "The first real use of the live
 transcript"): sound really played while somebody speaks, a real call, real Serbian
@@ -51,6 +52,65 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-08 02:35 **The names' field is back, in the Live tab's Settings box** (the
+  owner at 02:19: "put the names field back in Settings"). `PREFERENCE_KEYWORDS`
+  (`live_keywords`) is read again: `chosen_settings().keywords` is what the box keeps
+  (stored empty: none), else `LIVE_KEYWORDS`; `typed_keywords` reads what is typed
+  (commas, semicolons or new lines between names, each once). A text area as tall as
+  its names, stored on change; the line over Start says how many are given;
+  `--keyword`'s help says `default: the page's Settings, else LIVE_KEYWORDS`.
+  `live_keywords_shown` stays unread. 892 tests.
+- 2026-12-08 02:08 **Three dots for the menu; the arrow after Transcript drawn; the
+  bars of pause further apart; the opened transcript as wide as the row** (the owner
+  at 01:54, with two cut-outs of his window). `BUTTON_MENU` (⋮, between Stop and ✕)
+  opens the same menu under itself (`popup_under`, `_menu_pressed`, `_menu_by`); a
+  second click closes it. The arrow is a drawn sign beside the word (`beside`, `sign`
+  with a place); `_PAUSE_GAP` 0.5 (0.34). Opened with no size kept, the window is as
+  wide as its row and grows down only; `LIVE_WINDOW_TEXT_CHARACTERS` is gone. The row
+  is 549 by 46 pixels here, the opened window 549 by 467. Two new tests (890 in all);
+  tried on made-up data with pictures.
+- 2026-12-08 00:09 **Everything in the row at the right and the window grows to the
+  left; Copy all in the row; the signs drawn; a menu at a right click; a hint over
+  ✕** (the owner at 23:50 on 2026-12-07, after using the row of 23:28, with seven
+  pictures). In the row, from the left: the dot, the time, the bars, Mark when it is
+  on, **Copy all**, **Transcript ∨**, pause, stop, ✕, all packed at the right. The
+  upper right corner stays whatever changes the window's width (`opened_at`,
+  `_refit`) and is what is kept (`live_window_corner`; `live_window_at` is read
+  where there is none yet). The pause, go-on and stop signs are drawn into the
+  buttons' pictures (`sign`, `signed`). `_Menu` and `_Hint` are small windows of the
+  app's own (`_Popup`): never the keyboard, out of captures when the window is;
+  `menu_lines`, `close_hint`, `popup_at`. New in `config.py`: `LIVE_WINDOW_HINT_MS`,
+  `LIVE_WINDOW_MENU_AWAY_SECONDS`. The page writes the two switches' boxes at every
+  draw, so it shows what the menu changed. Tried on made-up data (PROJECT.md,
+  journal 2026-12-08). 888 tests.
+- 2026-12-07 23:28 **The row's buttons at the left and in a new order, every edge and
+  corner pulls, a hollow arrow, a drawn scrollbar, a softer red** (the owner at 23:17,
+  after trying the row of 22:45, with six pictures). In the row, from the left: the
+  dot, the time (at least `_TITLE_CHARACTERS` wide), the bars, **Transcript ∨** / **∧**
+  (before: ▼ / ▲), ⏸ / ▶ (before: ❚❚), ■ in a soft red; only ✕ is at the right. So
+  the button that opens the transcript stands in one place whether the window is
+  wide or not. The window has thin strips around all it shows (`_edge`, `_edge_row`),
+  each pulling the sides it names (`_pull_begun(event, sideways, down)`, `_pulled`);
+  the sides not pulled stay, and a pull from the left or from above also keeps the
+  new place (`live_window_at`). The scrollbar is a canvas with a thumb whose round
+  ends are pictures (`_Scroll`, `thumb`, `scrolled_to`): dragged, or clicked beside
+  for a page; ttk's is gone. Tried on made-up data with generated drags on all
+  eight edges and corners and on the thumb; one new test, one rewritten.
+- 2026-12-07 22:45 **The window is one short row, grey, round and a little
+  see-through, and is pulled larger and smaller with the mouse** (the owner at 22:23,
+  with pictures of his window and of another program's, Cluely). What is always there
+  is one row: the dot, for how long (`brief`), two thin bars for the levels in the
+  sides' own colours, ❚❚ / ▶, **Transcript ▼**, a red ■, ✕. The line under it is
+  there only while it says what is the matter (`shows_line`); the newest words are
+  no longer in the closed window. Mark and Copy all moved over the opened text.
+  Windows 11 rounds the window and draws its line (`round_corners`, DWM); the
+  buttons are pictures with smooth round corners made pixel by pixel (`rounded`),
+  because Tk has neither; `-alpha` 0.93 (`LIVE_WINDOW_OPACITY`). Open, the window
+  has an explicit size, pulled by its lower edge, right edge or corner
+  (`_pull_begun`, `_pulled`, `fitted`), kept as `live_window_size` and never under
+  the row's width and `LIVE_WINDOW_TEXT_LEAST_LINES` lines. Tried on made-up data
+  over a sheet of the try's own (the window is see-through); with the capture
+  switch on, a capture of its place showed the sheet alone. Four new tests.
 - 2026-12-07 20:30 **The window after he used it: a drag over the text selects, clearer
   borders, one button with an arrow, a wider text** (the owner at 20:19, with a
   picture). The drag was bound to the window itself, which in Tk hears of every
@@ -621,7 +681,9 @@ cli.py live --check               # five seconds: what do the speakers and the
   outside 0.5 to 5; a session's answer names the `paragraph_pause` it ended with;
   without `--keyword`: the names kept on the page's Live tab, then `LIVE_KEYWORDS`
   (until the evening of 2026-12-06 none while Settings hid that field; since 18:39
-  of that day `LIVE_KEYWORDS` only, as the page has no field for names); `--check`
+  of that day `LIVE_KEYWORDS` only, as the page had no field for names; since
+  2026-12-08 again the names kept in the Live tab's Settings box, then
+  `LIVE_KEYWORDS`); `--check`
   also writes how it stands
   (`left`, `levels`) and then its answer into `temp/live/check.json`, where the page
   reads them.
@@ -648,8 +710,9 @@ cli.py live --check               # five seconds: what do the speakers and the
   first on the tab and closed until opened, with a switch that takes Mark out of the
   small window; the Settings tab keeps what holds for the whole app. Since 18:39 the
   pause and the microphone are in the box too (the pause is changed there while a
-  session runs), the page has no field for names, and the form over Start opens
-  with one short line. Since 19:10 the small window has Mark only once that switch is
+  session runs), the page has no field for names (back in the box since 2026-12-08:
+  **Names and terms to recognise**, showing what is given), and the form over Start
+  opens with one short line. Since 19:10 the small window has Mark only once that switch is
   turned on (off by default). Since 2026-12-07 the box also holds whether the small
   window is left out of screenshots and screen sharing, and the shortcut that hides
   and shows it; the window itself opens to the whole transcript, in a wider window (**Transcript ▼**).

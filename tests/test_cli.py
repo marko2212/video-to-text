@@ -1403,23 +1403,27 @@ def test_live_reports_the_pause_a_session_ended_with(capsys, monkeypatch):
     assert (code, answer["paragraph_pause"]) == (cli.EXIT_DONE, 3.0)
 
 
-def test_live_takes_the_names_of_env_unless_told_otherwise(
+def test_live_takes_the_names_of_settings_then_env_unless_told_otherwise(
     capsys, live_run, monkeypatch
 ):
     monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
     config.get_settings.cache_clear()
     db.init_db()
     _call(capsys, "live")
-    # What the page's field kept before it went is not read.
+    # What the page's Settings box keeps comes before `.env`.
     db.set_preference("live_keywords", "Contoso, Teams")
     _call(capsys, "live")
     _call(capsys, "live", "--keyword", "Skopje")
     _call(capsys, "live", "--no-keywords")
+    # Emptied on the page: none, without being told so here.
+    db.set_preference("live_keywords", "")
+    _call(capsys, "live")
 
     assert [request.keywords for request in live_run] == [
         ("Smart Scan",),
-        ("Smart Scan",),
+        ("Contoso", "Teams"),
         ("Skopje",),
+        (),
         (),
     ]
 

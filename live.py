@@ -193,12 +193,14 @@ PREFERENCE_WINDOW_PRIVATE = "live_window_private"
 PREFERENCE_WINDOW_HOTKEY = "live_window_hotkey"
 # The pause in the speech that ends a paragraph, in seconds, as a number.
 PREFERENCE_PARAGRAPH_PAUSE = "live_paragraph_pause"
-# Names and terms for the model come from ``LIVE_KEYWORDS`` or ``--keyword``
-# only. The page had a field for them, kept as ``live_keywords`` (and, for a
-# few hours, a switch that hid it, ``live_keywords_shown``), until the owner
-# asked for it to go (2026-12-06 evening: "hide it completely, I do not need
-# it"); what was stored for either is no longer read: names out of sight must
-# not go on being sent.
+# The names and terms the model should recognise, as the Settings box keeps
+# them: commas between them; stored empty: none. The field was taken off the
+# page on 2026-12-06 (the owner: "hide it completely, I do not need it") and
+# the names then came from ``LIVE_KEYWORDS`` only, where nobody saw what was
+# sent; it is back since 2026-12-08 (the owner: "put the names field back in
+# Settings"). The switch that hid the field for a few hours
+# (``live_keywords_shown``) is not read.
+PREFERENCE_KEYWORDS = "live_keywords"
 
 # The devices a loudness can be told of, as a status and a sound check name
 # them: what the speakers play, what the microphone hears, and a recording
@@ -2069,6 +2071,27 @@ def paragraph_pause(text: str | float | None) -> float | None:
     return seconds
 
 
+def typed_keywords(text: str) -> tuple[str, ...]:
+    """Read names and terms as they are typed into Settings or stored.
+
+    A new line or a semicolon between two of them is a way of typing, not a
+    mistake, and a name written twice is given to the model once.
+
+    Args:
+        text: The names and terms, separated by commas.
+
+    Returns:
+        Them in order, trimmed, each once (capitals aside).
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in split_list(re.sub(r"[;\r\n]", ",", text)):
+        if name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
+    return tuple(names)
+
+
 def quiet_minutes(text: str | None) -> float | None:
     """Read a number of quiet minutes as it is stored or typed.
 
@@ -2097,8 +2120,8 @@ def chosen_settings() -> ChosenSettings:
         The languages, the model's delay, the labels for who spoke, the
         quiet minutes after which a session ends, the small window (whether
         it has Mark, whether it is left out of screen captures, its
-        shortcut), the pause that ends a paragraph, and the names and terms,
-        which only ``.env`` gives (the page has no field for them).
+        shortcut), the pause that ends a paragraph, and the names and terms
+        (emptied in Settings: none, whatever ``.env`` names).
     """
     settings = get_settings()
     stored = db.get_preferences()
@@ -2118,7 +2141,9 @@ def chosen_settings() -> ChosenSettings:
         stored.get(PREFERENCE_WINDOW, ""), settings.live_window
     )
     pause = paragraph_pause(stored.get(PREFERENCE_PARAGRAPH_PAUSE))
-    keywords = split_list(settings.live_keywords)
+    keywords = tuple(split_list(settings.live_keywords))
+    if PREFERENCE_KEYWORDS in stored:
+        keywords = typed_keywords(stored[PREFERENCE_KEYWORDS])
     # Stored empty: no shortcut. Stored as something that is no shortcut (or
     # not stored): the app's own.
     typed = stored.get(PREFERENCE_WINDOW_HOTKEY)
@@ -2134,7 +2159,7 @@ def chosen_settings() -> ChosenSettings:
         ),
         window=window,
         paragraph_pause=settings.live_paragraph_pause if pause is None else pause,
-        keywords=tuple(keywords),
+        keywords=keywords,
         window_mark=stored.get(PREFERENCE_WINDOW_MARK) == WINDOW_ON,
         window_private=stored.get(PREFERENCE_WINDOW_PRIVATE) != WINDOW_OFF,
         window_hotkey=shortcut.text if shortcut else "",

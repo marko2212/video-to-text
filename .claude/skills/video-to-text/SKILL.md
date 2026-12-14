@@ -125,13 +125,17 @@ finished stretch of speech to a text file, a second or two after it was said. It
    by itself (0: never); `--title` asks for an AI title when the session ends although
    the setting is off (a fraction of a cent), `--no-title` leaves one session unnamed.
    `--keyword "<name>"`, repeated, for names and terms of the meeting if the user gave
-   any; without it the session takes `LIVE_KEYWORDS` (the page has no field for names), and
+   any; without it the session takes the names kept in the Live tab's Settings box on
+   the page, else `LIVE_KEYWORDS`; `--keyword` replaces that list for the one session, and
    `--no-keywords` gives none. Tell the user in a sentence or two that it is listening and where the
-   text goes (`session.transcript`), that a small window on their screen shows it, with two
-   bars for how loud the two sides are, and has
-   Stop, Pause, Mark (only when they switched it on in the Settings box), Copy all and
-   Transcript ▼ (the whole transcript opens in the window, which grows wider for it, to
-   read back, select with the mouse and copy), that the
+   text goes (`session.transcript`), that a small window on their screen shows it: one
+   short row with two thin bars for how loud the two sides are, Copy all (and Mark,
+   only when they switched it on), Transcript ∨ (the whole transcript drops down under
+   the row, as wide as the row until it is pulled wider; to read back, select with the
+   mouse and copy; open, the window is pulled larger or smaller by any side or corner),
+   a pause sign and a soft red square to stop, and a menu at the three dots beside ✕
+   or at a click with the right button on the row (out of screenshots or not, the Mark
+   button, hide, size and place), that the
    window is left out of screenshots and screen sharing and is hidden and shown again
    with a shortcut (`Ctrl+Shift+Space` unless they set another), that it ends by itself after `session.quiet_stop_minutes` minutes
    without speech, that it costs about $1 per hour of speech and nothing in silence, and

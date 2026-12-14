@@ -65,6 +65,8 @@ from config import (
     FRAME_INTERVAL_STEP_SECONDS,
     FRAME_MAX_INTERVAL_SECONDS,
     FRAME_MIN_INTERVAL_SECONDS,
+    HISTORY_OLDEST_FIRST,
+    HISTORY_ORDERS,
     JOB_WATCHDOG_SECONDS,
     LIVE_CHECK_REFRESH_SECONDS,
     LIVE_CHECK_SECONDS,
@@ -412,9 +414,10 @@ _PREFERENCES: dict[str, tuple[list[str] | None, str]] = {
     "recordings_folder": (None, ""),
     # What every live transcript starts with (the Live tab's Settings box).
     # Until one is chosen there it is what `.env` says (the caller gives that
-    # as the default). The command line reads the same three
+    # as the default). The command line reads the same
     # (`live.chosen_settings`).
     live.PREFERENCE_LANGUAGES: (None, ""),
+    live.PREFERENCE_KEYWORDS: (None, ""),
     live.PREFERENCE_DELAY: (list(LIVE_DELAYS), DEFAULT_LIVE_DELAY),
     live.PREFERENCE_WHO: ([live.WHO_ON, live.WHO_OFF], live.WHO_ON),
 }
@@ -606,6 +609,18 @@ def _save_live_languages() -> None:
     db.set_preference(live.PREFERENCE_LANGUAGES, tidy)
 
 
+def _save_live_keywords() -> None:
+    """Store the names and terms typed into Settings (a widget callback).
+
+    The field then shows them as they are kept: commas between them, each
+    once. Emptied, it is kept empty: no names, whatever ``.env`` gives.
+    """
+    typed = st.session_state[live.PREFERENCE_KEYWORDS]
+    tidy = ", ".join(live.typed_keywords(typed))
+    st.session_state[live.PREFERENCE_KEYWORDS] = tidy
+    db.set_preference(live.PREFERENCE_KEYWORDS, tidy)
+
+
 def _save_live_who() -> None:
     """Store whether live transcripts say who spoke (a widget callback)."""
     value = live.WHO_ON if st.session_state.live_who_box else live.WHO_OFF
@@ -682,9 +697,11 @@ def render_live_settings(disabled: bool) -> None:
     "move this up into the settings"). The box is drawn whether a session
     runs or not, so the pause is changed here while one listens too. A
     session started from the command line takes them as well, but the
-    microphone, which holds for this page's sessions only. There is no field
-    for names and terms (the owner: "hide it completely, I do not need it");
-    ``LIVE_KEYWORDS`` and ``--keyword`` still give some.
+    microphone, which holds for this page's sessions only. The names and
+    terms have their field here again (it was hidden on 2026-12-06 and the
+    names came from ``LIVE_KEYWORDS`` alone; the owner, 2026-12-08: "put the
+    names field back in Settings"): it shows what is given to the model, and
+    until it is changed that is what ``.env`` names.
 
     Args:
         disabled: True while a job runs, so a change cannot stop it.
@@ -728,13 +745,36 @@ def render_live_settings(disabled: bool) -> None:
             f"Not a language the live model takes: {', '.join(unknown)}. "
             "It was not saved."
         )
+    # As tall as its names, so that all that is sent is in sight.
+    _preference(
+        live.PREFERENCE_KEYWORDS, ", ".join(split_list(get_settings().live_keywords))
+    )
+    st.text_area(
+        "Names and terms to recognise",
+        key=live.PREFERENCE_KEYWORDS,
+        placeholder="none",
+        height="content",
+        on_change=_save_live_keywords,
+        disabled=disabled,
+        help=(
+            "People, products, clients, systems: what the model would "
+            "otherwise mishear, separated by commas. All of them are given "
+            "to the live model when a session starts; left empty, none are. "
+            "Until you change it, this is what `LIVE_KEYWORDS` in `.env` "
+            "names. Naming them does not change the price. `live --keyword` "
+            "on the command line gives one session its own instead."
+        ),
+    )
     st.session_state.setdefault("live_who_box", who)
     st.session_state.setdefault(
         "live_quiet_box", min(chosen.quiet_stop_minutes, LIVE_MAX_MINUTES)
     )
     st.session_state.setdefault("live_window_box", chosen.window)
-    st.session_state.setdefault("live_window_mark_box", chosen.window_mark)
-    st.session_state.setdefault("live_window_private_box", chosen.window_private)
+    # These two are switched from the small window's own menu as well (a
+    # click with the right button on it): the page shows what is kept, not
+    # what it showed last.
+    st.session_state["live_window_mark_box"] = chosen.window_mark
+    st.session_state["live_window_private_box"] = chosen.window_private
     st.session_state.setdefault("live_window_hotkey_box", chosen.window_hotkey)
     st.session_state.setdefault("live_microphone", True)
     first, second = st.columns(2)
@@ -792,16 +832,20 @@ def render_live_settings(disabled: bool) -> None:
         disabled=disabled,
         help=(
             "A small window on top of the others for as long as a session "
-            "runs, whoever started it: how long it has listened, how loud "
-            "the two sides are, the newest words, **Stop**, **Pause**, a "
-            "**Mark** for this moment (when it is switched on below), "
-            "**Copy all**, and **Transcript ▼**, which opens the whole "
-            "transcript under them, in a wider window: who said what and "
-            "when, to read back with the mouse wheel, select and copy "
-            "(**Copy all** says **Copy part** while something is selected). "
-            "Drag it by its upper part wherever it is "
-            "not in the way; ✕ or the shortcut below hides it (the session "
-            "goes on). When a session ends by itself or fails, the window "
+            "runs, whoever started it. It is one short row: how long it has "
+            "listened, two thin bars for how loud the two sides are, **Copy "
+            "all** (**Copy part** while something is selected), "
+            "**Transcript ∨**, a pause sign (then a triangle to go on) and a "
+            "red square to stop. **Transcript ∨** drops the whole transcript "
+            "down under the row: who said what and when, to read back with "
+            "the mouse wheel, select and copy. The window grows to the left "
+            "for it, so the buttons and ✕ stay where they are. Open, it is "
+            "pulled larger or smaller with the mouse by any side or corner, "
+            "and comes back that size. Drag it by its row wherever it is not "
+            "in the way; ✕ or the shortcut below hides it (the session goes "
+            "on). A click with the right button on the row opens a small "
+            "menu: the two switches below, hiding, and its size and place as "
+            "at first. When a session ends by itself or fails, the window "
             "stays and says why."
         ),
     )
@@ -812,9 +856,10 @@ def render_live_settings(disabled: bool) -> None:
         disabled=disabled,
         help=(
             "**Mark** writes a 📌 line with the time into the transcript, a "
-            "moment to come back to. Off unless you switch it on: the window "
-            "then has **Pause**, **Copy all** and **Transcript ▼**; `live --mark` "
-            "marks either way."
+            "moment to come back to. It stands in the window's row, left of "
+            "**Copy all**. Off unless you switch it on, here or in the "
+            "window's own menu (a click with the right button on it); "
+            "`live --mark` marks either way."
         ),
     )
     st.checkbox(
@@ -827,7 +872,9 @@ def render_live_settings(disabled: bool) -> None:
             "screen sharing, so the words of the meeting are not shown to the "
             "others when you share your screen. Switch it off to take a "
             "picture of the window: one that is already there follows within "
-            "a second. Needs Windows 10 (version 2004) or later."
+            "a second. The window's own menu (a click with the right button "
+            "on it) has the same switch. Needs Windows 10 (version 2004) or "
+            "later."
         ),
     )
     first, _ = st.columns(2)
@@ -3091,9 +3138,27 @@ def render_history_tab() -> None:
     of all of them on every click anywhere in the app.
     """
     st.subheader(":material/history: Transcription history")
-    records = db.list_transcriptions()
-    if not records:
+    total = db.count_transcriptions()
+    if not total:
         st.info("No transcriptions yet. Run one in the Transcribe tab.")
+        return
+    search_box, order_box = st.columns([3, 1], vertical_alignment="bottom")
+    search = search_box.text_input(
+        "Search",
+        key="hist_search",
+        icon=":material/search:",
+        placeholder="Words from a name, a title or a transcript",
+        help=(
+            "Shows the entries that have every word you type, in any order "
+            "and whatever its case: in the file name, the title, the model, "
+            "the date (as it is written in the list) or the transcript itself."
+        ),
+    ).strip()
+    order = order_box.selectbox("Sort by date", HISTORY_ORDERS, key="hist_order")
+    records = db.list_transcriptions(search, oldest_first=order == HISTORY_OLDEST_FIRST)
+    if search:
+        st.caption(f"{len(records)} of {total} entries have what you look for.")
+    if not records:
         return
 
     mode, _ = _title_preferences()
@@ -3347,7 +3412,9 @@ def _live_text_box(text: str, copy: bool = True) -> None:
         st.code(shown, language=None, wrap_lines=True)
 
 
-def _live_choices(codes: list[str], pause: float | None, delay: str, who: str) -> str:
+def _live_choices(
+    codes: list[str], pause: float | None, delay: str, who: str, names: int = 0
+) -> str:
     """Say in one line what a live session starts, or started, with.
 
     Args:
@@ -3356,11 +3423,15 @@ def _live_choices(codes: list[str], pause: float | None, delay: str, who: str) -
             (a session started by a version before the setting).
         delay: The model's delay.
         who: What to say about the labels for who speaks.
+        names: How many names and terms the model is given; not said for
+            none (a running session's status does not tell them).
     """
     parts = [f"Languages: {', '.join(codes) or 'any'}"]
     if pause:
         parts.append(f"a paragraph ends after {pause:g} s of quiet")
     parts += [f"the model's delay: {delay}", who]
+    if names:
+        parts.append("1 name or term" if names == 1 else f"{names} names and terms")
     return " · ".join(parts)
 
 
@@ -3775,7 +3846,7 @@ def _render_live_start(disabled: bool) -> None:
             marked = "who speaks is not marked without the microphone"
         else:
             marked = "who speaks is not marked"
-        choices = _live_choices(codes, pause, delay, marked)
+        choices = _live_choices(codes, pause, delay, marked, len(chosen.keywords))
         st.caption(f"{choices}. To change these, open **Settings** above.")
         ends = (
             f"It stops by itself after {chosen.quiet_stop_minutes:g} minutes "
@@ -3845,7 +3916,7 @@ def _render_live_start(disabled: bool) -> None:
         problem = live.start_process(
             key,
             tuple(codes),
-            # Only what `.env` names: the page has no field for them.
+            # What the Settings box keeps; until it is changed, `.env`'s.
             chosen.keywords,
             microphone,
             delay,

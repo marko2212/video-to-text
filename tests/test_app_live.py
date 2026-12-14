@@ -204,7 +204,7 @@ def test_before_any_session_the_tab_offers_start_and_says_what_it_costs(session)
 def test_start_passes_the_settings_and_the_running_session_is_shown(
     session, monkeypatch
 ):
-    # Names and terms come only from `.env` (the page has no field for them).
+    # Until the names' field in Settings is changed, they are those of `.env`.
     monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan, Teams")
     config.get_settings.cache_clear()
     test = _run()
@@ -460,21 +460,55 @@ def test_an_emptied_languages_field_means_any_language_and_is_kept(
     assert not again.exception
 
 
-def test_the_page_has_no_field_for_names_and_sends_none_it_once_kept(session):
-    """The owner, 2026-12-06 evening: "hide it completely, I do not need it"."""
-    db.init_db()
-    # What the field kept, and the switch that hid it, before they went.
-    db.set_preference("live_keywords", "Smart Scan")
-    db.set_preference("live_keywords_shown", config.PREFERENCE_ON)
+def test_the_names_field_shows_what_is_sent_and_keeps_what_is_typed(
+    session, monkeypatch
+):
+    """The owner, 2026-12-08: "put the names field back in Settings" (it was
+    hidden on 2026-12-06, and the names of `.env` went out unseen)."""
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan,Teams")
+    config.get_settings.cache_clear()
     test = _run()
 
-    assert "live_keywords" not in [field.key for field in test.text_input]
-    assert "Names and terms" not in _texts(test)
+    field = _settings(test).text_area(key="live_keywords")
+    assert field.label == "Names and terms to recognise"
+    # What `.env` names, until it is changed here; nothing is stored by looking.
+    assert field.value == "Smart Scan, Teams"
+    assert db.get_preferences() == {}
+    assert "· 2 names and terms." in _texts(test)
 
-    _button(test, "live_start").click().run()
+    field.set_value("Contoso;Skopje\nteams, Skopje").run()
 
-    # Names out of sight are not sent.
+    # Kept tidy, each name once, and the field shows it so.
+    assert db.get_preferences() == {"live_keywords": "Contoso, Skopje, teams"}
+    again = _run()
+    kept = _settings(again).text_area(key="live_keywords")
+    assert kept.value == "Contoso, Skopje, teams"
+    assert "· 3 names and terms." in _texts(again)
+
+    _button(again, "live_start").click().run()
+
+    assert session["started"][0][2] == ("Contoso", "Skopje", "teams")
+    assert not again.exception
+
+
+def test_an_emptied_names_field_means_no_names_and_is_kept(session, monkeypatch):
+    monkeypatch.setenv("LIVE_KEYWORDS", "Smart Scan")
+    config.get_settings.cache_clear()
+    test = _run()
+    assert "· 1 name or term." in _texts(test)
+    _settings(test).text_area(key="live_keywords").set_value("").run()
+
+    assert db.get_preferences() == {"live_keywords": ""}
+    again = _run()
+    assert _settings(again).text_area(key="live_keywords").value == ""
+    assert "name or term" not in _texts(again)
+    assert "names and terms" not in _texts(again)
+
+    _button(again, "live_start").click().run()
+
+    # An empty tuple: `live.start_process` turns it into --no-keywords.
     assert session["started"][0][2] == ()
+    assert not again.exception
 
 
 def test_the_live_settings_are_one_box_on_the_tab_closed_until_opened(session):
@@ -492,6 +526,7 @@ def test_the_live_settings_are_one_box_on_the_tab_closed_until_opened(session):
         "live_window_hotkey_box",
         "live_delay",
     ]
+    assert [field.key for field in box.text_area] == ["live_keywords"]
     assert [field.key for field in box.number_input] == [
         "live_pause_box",
         "live_quiet_box",
@@ -982,6 +1017,16 @@ def test_the_window_can_be_let_into_screenshots_in_settings(session):
     _settings(again).checkbox(key="live_window_private_box").check().run()
     assert db.get_preferences() == {"live_window_private": "on"}
     assert live.chosen_settings().window_private
+    assert not again.exception
+
+    # Switched from the small window's own menu since (the owner, 2026-12-07
+    # 23:50: "some options from the settings directly here from the menu"):
+    # the page that is open shows what is kept, at its next draw.
+    db.set_preference(live.PREFERENCE_WINDOW_PRIVATE, live.WINDOW_OFF)
+    db.set_preference(live.PREFERENCE_WINDOW_MARK, live.WINDOW_ON)
+    again.run()
+    assert not _settings(again).checkbox(key="live_window_private_box").value
+    assert _settings(again).checkbox(key="live_window_mark_box").value
     assert not again.exception
 
 

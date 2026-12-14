@@ -155,22 +155,52 @@ def add_transcription(
         return cursor.lastrowid
 
 
-def list_transcriptions() -> list[sqlite3.Row]:
+def list_transcriptions(
+    search: str = "", oldest_first: bool = False
+) -> list[sqlite3.Row]:
     """Return lightweight rows (no large text fields), newest first.
 
+    Args:
+        search: Words to look for, in any order and whatever their case: a
+            row is returned when each of them is somewhere in its file name,
+            title, model, date or transcript. Empty: every row.
+        oldest_first: Order by ``created_at`` ascending instead.
+
     Returns:
-        Rows with metadata columns, ordered by ``created_at`` descending.
+        Rows with metadata columns, ordered by ``created_at`` descending
+        unless ``oldest_first``.
     """
+    words = [word.casefold() for word in search.split()]
+
+    def has_all(text: str) -> bool:
+        # In Python: SQLite's own lower() and LIKE fold only a to z, so "č"
+        # would not find "Č", nor Cyrillic its capitals.
+        folded = text.casefold()
+        return all(word in folded for word in words)
+
     with closing(_connect()) as conn:
-        return conn.execute(
+        conn.create_function("has_all", 1, has_all)
+        rows = conn.execute(
             """
             SELECT id, filename, source_type, model, provider, with_timestamps,
                    file_size_mb, duration_minutes, elapsed_seconds, cost_usd,
                    usage_json, title, created_at
             FROM transcriptions
+            WHERE NOT ? OR has_all(
+                filename || ' ' || coalesce(title, '') || ' ' || model || ' '
+                || created_at || ' ' || transcript
+            )
             ORDER BY created_at DESC, id DESC
-            """
+            """,
+            (bool(words),),
         ).fetchall()
+    return rows[::-1] if oldest_first else rows
+
+
+def count_transcriptions() -> int:
+    """Return how many transcriptions the history holds."""
+    with closing(_connect()) as conn:
+        return conn.execute("SELECT COUNT(*) FROM transcriptions").fetchone()[0]
 
 
 def get_transcription(record_id: int) -> sqlite3.Row | None:

@@ -38,6 +38,43 @@ def test_list_is_newest_first_and_lightweight():
     assert "transcript" not in columns  # large columns omitted
 
 
+def test_the_list_can_be_searched_and_turned_oldest_first():
+    """The owner, 2026-12-07: "a search here on History, and sorting by date
+    ascending and descending"."""
+    db.init_db()
+    plan = db.add_transcription(
+        "Plan nedelje.mkv", "video", "whisper-1", False, "Cena je dogovorena."
+    )
+    call = db.add_transcription(
+        "poziv.amr", "audio", "gpt-4o-transcribe", False, "Čekamo ČETVRTAK", title="Rok"
+    )
+    cyrillic = db.add_transcription(
+        "live.txt", "audio", "gpt-live-transcribe", False, "Ово је ТЕСТ, један два"
+    )
+
+    def found(search, **how):
+        return [row["id"] for row in db.list_transcriptions(search, **how)]
+
+    assert found("") == [cyrillic, call, plan]
+    assert found("", oldest_first=True) == [plan, call, cyrillic]
+    # In the name, the title, the model and the transcript; any case, also of
+    # letters SQLite does not fold itself.
+    assert found("PLAN") == [plan]
+    assert found("rok") == [call]
+    assert found("gpt-4o") == [call]
+    assert found("četvrtak") == [call]
+    assert found("тест") == [cyrillic]
+    # Every word must be there, in any order; a row with only one is not.
+    assert found("dogovorena cena") == [plan]
+    assert found("cena četvrtak") == []
+    # What is typed is looked for as it stands, not read as a pattern.
+    assert found("%") == []
+    assert found("' OR 1=1 --") == []
+    assert db.count_transcriptions() == 3
+    columns = db.list_transcriptions("cena")[0].keys()
+    assert "transcript" not in columns
+
+
 def test_delete_removes_record():
     db.init_db()
     record_id = db.add_transcription("x.wav", "audio", "whisper-1", False, "text")

@@ -357,7 +357,7 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         metavar="TERM",
         help="a name or term the model should recognise; repeat for several "
-        "(default: LIVE_KEYWORDS)",
+        "(default: the page's Settings, else LIVE_KEYWORDS)",
     )
     live_command.add_argument(
         "--any-language",

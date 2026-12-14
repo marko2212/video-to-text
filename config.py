@@ -373,6 +373,11 @@ TITLE_TIMEOUT_SECONDS: float = 60.0
 # A History title click this soon after the last title of the same entry is
 # taken as the second half of a double click, not as a request to pay again.
 TITLE_REPEAT_GUARD_SECONDS: float = 2.0
+# The orders History can be listed in, by date; the first is the one it opens
+# with.
+HISTORY_NEWEST_FIRST: str = "Newest first"
+HISTORY_OLDEST_FIRST: str = "Oldest first"
+HISTORY_ORDERS: list[str] = [HISTORY_NEWEST_FIRST, HISTORY_OLDEST_FIRST]
 
 # Saved parts of unfinished runs hold transcript text; they are deleted after
 # this many days without use, even if nobody cleans temporary files.
@@ -754,12 +759,17 @@ LIVE_WINDOW_MARGIN: int = 24
 # How long a button of the window says what it has just done ("Copied",
 # "Marked") before it shows its name again.
 LIVE_WINDOW_DONE_SECONDS: float = 2.0
-# The window's part that opens ("Transcript ▼"): the whole transcript, this
-# many lines of it at a time, and this many characters wide. Wider than the
-# window's own lines (the window grows while it is open): a long paragraph
-# reads badly in a narrow column (the owner, 2026-12-07).
+# The window's part that opens ("Transcript ∨"): the whole transcript, this
+# many lines of it at a time. It is as wide as the window's row until it is
+# pulled wider (the owner, 2026-12-08: "when it first comes up, the width
+# equal to the row's"; 84 characters wide before that).
 LIVE_WINDOW_TEXT_LINES: int = 16
-LIVE_WINDOW_TEXT_CHARACTERS: int = 84
+# Open, the window is pulled larger and smaller with the mouse (and comes
+# back that size); never to fewer lines of the transcript than this.
+LIVE_WINDOW_TEXT_LEAST_LINES: int = 4
+# How much of the window is its own colour, the rest being what is under it:
+# a little see-through (the owner, 2026-12-07), and still easy to read.
+LIVE_WINDOW_OPACITY: float = 0.93
 # The shortcut that hides and shows the window from any program, until Settings
 # names another (empty there: none). Not Ctrl+Alt with a letter: that is AltGr,
 # which types letters on a Serbian keyboard. Cluely's own is Ctrl+\, which
@@ -768,6 +778,12 @@ LIVE_WINDOW_TEXT_CHARACTERS: int = 84
 # often whether either was used.
 LIVE_WINDOW_HOTKEY: str = "ctrl+shift+space"
 LIVE_WINDOW_INPUT_POLL_MS: int = 50
+# What the window says about a sign under the mouse (the hint), after the
+# mouse has rested on it this long. And for how long its menu (a click with
+# the right button on the row) stays once the mouse has left it: the window
+# never has the keyboard, so a click elsewhere does not reach it to close it.
+LIVE_WINDOW_HINT_MS: int = 600
+LIVE_WINDOW_MENU_AWAY_SECONDS: float = 0.8
 
 # A switch chosen in Settings on the page is kept in the history database
 # (db.get_preferences) as one of these two words, and comes before what `.env`
@@ -902,9 +918,9 @@ class Settings(BaseSettings):
     # LIVE_PARAGRAPH_PAUSE: the pause in the speech that ends a paragraph.
     # LIVE_QUIET_STOP_MINUTES: the session ends by itself after that many
     # minutes without speech (0: never). LIVE_WINDOW=false: no small window
-    # while it runs. The languages, the delay, the labels, the pause, the
-    # quiet minutes and the window are also in Settings on the page, and what
-    # is chosen there is used instead of these.
+    # while it runs. The languages, the delay, the labels, the names, the
+    # pause, the quiet minutes and the window are also in Settings on the
+    # page, and what is chosen there is used instead of these.
     live_languages: str = Field(default=DEFAULT_LIVE_LANGUAGES)
     live_delay: str = Field(default=DEFAULT_LIVE_DELAY)
     live_who: bool = Field(default=True)

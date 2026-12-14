@@ -1415,7 +1415,8 @@ def test_what_a_session_starts_with_is_settings_over_env_over_the_apps_own(
     assert live.chosen_settings().languages == ("de", "en")
 
 
-def test_the_names_come_from_env_only(monkeypatch):
+def test_the_names_are_those_of_settings_and_until_then_those_of_env(monkeypatch):
+    """The owner, 2026-12-08: "put the names field back in Settings"."""
     db.init_db()
     assert live.chosen_settings().keywords == ()
 
@@ -1423,14 +1424,24 @@ def test_the_names_come_from_env_only(monkeypatch):
     config.get_settings.cache_clear()
     assert live.chosen_settings().keywords == ("Smart Scan", "Teams")
 
-    # What the page's field kept before it went is no longer read: names out
-    # of sight must not go on being sent (the owner, 2026-12-06 evening).
-    db.set_preference("live_keywords", "Contoso")
-    db.set_preference("live_keywords_shown", config.PREFERENCE_ON)
-    assert live.chosen_settings().keywords == ("Smart Scan", "Teams")
-    monkeypatch.delenv("LIVE_KEYWORDS")
-    config.get_settings.cache_clear()
+    # What the Settings box keeps comes first, as with every other setting.
+    db.set_preference(live.PREFERENCE_KEYWORDS, "Contoso, Skopje")
+    assert live.chosen_settings().keywords == ("Contoso", "Skopje")
+    # Emptied there is a choice too: no names, whatever `.env` gives.
+    db.set_preference(live.PREFERENCE_KEYWORDS, "")
     assert live.chosen_settings().keywords == ()
+    # The switch that once hid the field is not read.
+    db.set_preference(live.PREFERENCE_KEYWORDS, "Contoso")
+    for switch in (config.PREFERENCE_ON, config.PREFERENCE_OFF):
+        db.set_preference("live_keywords_shown", switch)
+        assert live.chosen_settings().keywords == ("Contoso",)
+
+
+def test_names_are_read_as_they_are_typed():
+    typed = " Smart Scan;Teams\nContoso ,, teams,\r\nSkopje, Smart Scan "
+
+    assert live.typed_keywords(typed) == ("Smart Scan", "Teams", "Contoso", "Skopje")
+    assert live.typed_keywords(" , ;\n") == ()
 
 
 def test_the_small_window_has_mark_only_once_settings_gives_it():

@@ -236,7 +236,34 @@ def test_history_entries_stay_closed_and_unloaded():
 
     assert len(test.main.expander) == 3
     # Nothing inside a closed entry is built: no text boxes, no downloads.
-    assert not test.text_area
+    # (The one text box of the page is the names' field of the Live tab.)
+    assert [box.key for box in test.text_area] == ["live_keywords"]
+
+
+def test_history_is_searched_and_sorted_by_date():
+    """The owner, 2026-12-07: "a search here on History, and sorting by date
+    ascending and descending"."""
+    db.init_db()
+    for name, said in (("plan.mkv", "the price list"), ("call.amr", "the release")):
+        db.add_transcription(name, "audio", "whisper-1", False, said)
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+
+    def names():
+        return [entry.label.split(" · ")[0] for entry in test.main.expander]
+
+    assert names() == ["call.amr", "plan.mkv"]
+    test.selectbox(key="hist_order").select(config.HISTORY_OLDEST_FIRST).run()
+    assert names() == ["plan.mkv", "call.amr"]
+
+    # A word from a transcript finds its entry; the count says of how many.
+    test.text_input(key="hist_search").set_value("PRICE").run()
+    assert names() == ["plan.mkv"]
+    assert any("1 of 2 entries" in caption.value for caption in test.caption)
+    # Nothing found is said by the count, and the search stays to be changed.
+    test.text_input(key="hist_search").set_value("nothing like this").run()
+    assert names() == []
+    assert any("0 of 2 entries" in caption.value for caption in test.caption)
+    assert test.text_input(key="hist_search").value == "nothing like this"
 
 
 _VISUAL_RUN_SCRIPT = """

@@ -4,6 +4,7 @@ The window itself needs a screen; these look at what it would show for a
 session's status, where it would stand, and the process it is started as.
 """
 
+import dataclasses
 import os
 import sys
 
@@ -481,6 +482,7 @@ class _Root:
         self.at = (x, y)
         self.size = (width, height)
         self.moves = []
+        self.sizes = []
 
     def winfo_x(self):
         return self.at[0]
@@ -498,14 +500,24 @@ class _Root:
         pass
 
     def geometry(self, place):
-        x, y = place.lstrip("+").split("+")
-        self.at = (int(x), int(y))
-        self.moves.append(self.at)
+        size, _, at = place.partition("+")
+        if size:
+            self.sizes.append(tuple(int(part) for part in size.split("x")))
+        if at:
+            self.at = tuple(int(part) for part in at.split("+"))
+            self.moves.append(self.at)
 
 
 class _Press:
     def __init__(self, widget, x, y):
         self.widget, self.x_root, self.y_root = widget, x, y
+
+
+class _NoMenu:
+    box = None
+
+    def hide(self):
+        pass
 
 
 def _bare_window(root, grips):
@@ -515,6 +527,12 @@ def _bare_window(root, grips):
     window._held = False
     window._grip = (0, 0)
     window._moved = (0, 0)
+    window._size = None
+    window._least = (0, 0)
+    window._pull = None
+    window._at = root.at
+    window._row_wide = root.size[0]
+    window._menu = _NoMenu()
     return window
 
 
@@ -535,12 +553,13 @@ def test_a_drag_over_the_opened_text_does_not_move_the_window(monkeypatch):
     assert root.moves == []
     assert kept == []
 
-    # By its title it moves as before, and the place is kept.
+    # By its title it moves as before, and the place is kept: its upper
+    # right corner (the window is 300 wide), the one that stays when it grows.
     window._gripped(_Press(title, 150, 260))
     window._dragged(_Press(title, 190, 300))
     window._dropped(_Press(title, 190, 300))
     assert root.moves == [(140, 240)]
-    assert kept == ["140,240"]
+    assert kept == ["440,240"]
 
     # A press on the text after that is the text's again.
     window._gripped(_Press(text, 150, 260))
@@ -560,12 +579,427 @@ def test_the_wider_opened_window_is_kept_on_the_screen(monkeypatch):
     assert edge._stay_on_screen() == (400, 200)
     assert edge._root.at == (300, 400)
 
+    # Pulled larger than its parts ask for, it is that size that must fit.
+    pulled = _bare_window(_Root(100, 200, 300, 120), ())
+    pulled._size = (950, 500)
+    assert pulled._stay_on_screen() == (50, 0)
+
+
+def test_the_short_row_says_only_for_how_long_while_a_session_listens():
+    """The owner, 2026-12-07: "the main menu very short", and the transcript
+    only under its button."""
+    listening = live_window.view(_status(tail="and what about"), True)
+    paused = live_window.view(_status(paused=True), True)
+    away = live_window.view(_status(connected=False), True)
+    connecting = live_window.view(_status(live.STATE_STARTING), True)
+    over = live_window.view(_status(live.STATE_STOPPED), False)
+
+    clock = live.format_clock(_status()["seconds"])
+    assert live_window.brief(listening) == clock
+    assert live_window.brief(paused) == live_window.brief(away) == clock
+    # Before it is up the title says what it is; after it is over, how it
+    # ended, without "Live transcript" before it.
+    assert live_window.brief(connecting) == connecting.title
+    assert live_window.brief(over) == f"Ended · {clock}"
+    failed = live_window.view(_status(live.STATE_FAILED), False)
+    assert live_window.brief(failed) == "Failed"
+
+    # No line of newest words under the row; a line whenever something is
+    # the matter, and while a stop that was asked for is on its way.
+    assert not live_window.shows_line(listening)
+    for told in (paused, away, connecting, over):
+        assert live_window.shows_line(told)
+    stopping = dataclasses.replace(listening, line="Finishing…", button="")
+    assert live_window.shows_line(stopping)
+
+    # Pause, Resume and Stop are signs there; the other buttons say their names.
+    faces = [
+        live_window.face(label)
+        for label in (
+            live_window.BUTTON_PAUSE,
+            live_window.BUTTON_RESUME,
+            live_window.BUTTON_STOP,
+        )
+    ]
+    assert len(set(faces)) == 3 and all(len(sign) <= 2 for sign in faces)
+    for label in (live_window.BUTTON_CLOSE, live_window.BUTTON_OPEN, "Copied"):
+        assert live_window.face(label) == label
+
+
+def test_a_button_is_a_shape_with_smooth_round_corners():
+    """The owner, 2026-12-07: "slightly rounded edges", as in Claude Code."""
+    fill, around, edge = "#4c4c50", "#39393c", "#66666c"
+    rows = live_window.rounded(40, 20, 6, fill, around, edge)
+
+    assert (len(rows), {len(row) for row in rows}) == (20, {40})
+    # What it stands on shows at the very corners, its own colour inside, a
+    # line around it, and in between a mix of them: no steps.
+    assert rows[0][0] == rows[0][-1] == rows[-1][0] == rows[-1][-1] == around
+    assert rows[10][20] == rows[3][3] == fill
+    assert rows[0][20] == rows[-1][20] == rows[10][0] == rows[10][-1] == edge
+    assert len({shade for row in rows for shade in row}) > 3
+    # The same on all four sides.
+    assert rows == rows[::-1] == [row[::-1] for row in rows]
+    # Without a line it is one colour to its edge.
+    assert live_window.rounded(40, 20, 6, fill, around)[0][20] == fill
+
+
+def test_the_opened_window_is_as_large_as_it_was_pulled_within_limits():
+    """The owner, 2026-12-07: "I want to spread it and shrink it with the mouse"."""
+    natural, least, most = (800, 420), (380, 180), (1920, 1080)
+
+    def sized(stored):
+        return live_window.sized(stored, natural, least, most)
+
+    assert sized(None) == sized("") == sized("wide,high") == natural
+    assert sized("1000,600") == (1000, 600)
+    assert sized("200,100") == least
+    # A screen that has gone since: no larger than what is there now.
+    assert sized("3000,2000") == most
+
+
+def test_pulling_an_edge_changes_the_size_and_keeps_it(monkeypatch):
+    """The owner, 2026-12-07: "I want to spread it and shrink it with the mouse"."""
+    import db
+
+    kept = {}
+    monkeypatch.setattr(db, "set_preference", kept.__setitem__)
+    monkeypatch.setattr(live_window, "_desktop", lambda root: (0, 0, 1500, 900))
+    root = _Root(100, 200)
+    window = _bare_window(root, ())
+    window._draw_line = lambda shown: None
+    window._shown = None
+    window._least = (380, 180)
+
+    # Shut, there is nothing to pull.
+    window._pull_begun(_Press(None, 900, 620), 1, 1)
+    window._pulled(_Press(None, 950, 700))
+    assert root.sizes == []
+
+    # By the lower right corner both ways; by the lower edge only the height.
+    # The upper left corner stays; the size is kept, and where the upper
+    # right corner is now.
+    window._size = (800, 420)
+    window._pull_begun(_Press(None, 900, 620), 1, 1)
+    window._pulled(_Press(None, 1000, 700))
+    assert window._size == root.sizes[-1] == (900, 500)
+    assert root.at == (100, 200)
+    window._pull_done(None)
+    assert kept == {
+        live_window.PREFERENCE_SIZE: "900,500",
+        live_window.PREFERENCE_CORNER: "1000,200",
+    }
+    window._pull_begun(_Press(None, 500, 700), 0, 1)
+    window._pulled(_Press(None, 900, 650))
+    assert (window._size, root.at) == ((900, 450), (100, 200))
+
+    # "From any corner, as in every Windows application" (the owner, 23:17).
+    # By the left edge the right side stays: the window grows to the left.
+    window._pull_begun(_Press(None, 100, 400), -1, 0)
+    window._pulled(_Press(None, 60, 480))
+    assert (window._size, root.at) == ((940, 450), (60, 200))
+    # By the upper edge the lower side stays.
+    window._pull_begun(_Press(None, 500, 200), 0, -1)
+    window._pulled(_Press(None, 500, 150))
+    assert (window._size, root.at) == ((940, 500), (60, 150))
+    # By the upper left corner both; the place it was put in is kept too.
+    window._pull_begun(_Press(None, 60, 150), -1, -1)
+    window._pulled(_Press(None, 100, 250))
+    assert (window._size, root.at) == ((900, 400), (100, 250))
+    window._pull_done(None)
+    assert kept == {
+        live_window.PREFERENCE_SIZE: "900,400",
+        live_window.PREFERENCE_CORNER: "1000,250",
+    }
+    # By the upper right corner: wider to the right, taller upwards.
+    window._pull_begun(_Press(None, 1000, 250), 1, -1)
+    window._pulled(_Press(None, 1100, 200))
+    assert (window._size, root.at) == ((1000, 450), (100, 200))
+
+    # Never under the row's width and a few lines: the side that is not
+    # pulled stays where it is.
+    window._pull_begun(_Press(None, 100, 200), -1, -1)
+    window._pulled(_Press(None, 3000, 3000))
+    assert (window._size, root.at) == ((380, 180), (720, 470))
+    # No side leaves the screen.
+    window._pulled(_Press(None, -5000, -5000))
+    assert (window._size, root.at) == ((1100, 650), (0, 0))
+    window._pull_begun(_Press(None, 1100, 650), 1, 1)
+    window._pulled(_Press(None, 9000, 9000))
+    assert (window._size, root.at) == ((1500, 900), (0, 0))
+    # A move of the mouse after the edge was let go pulls nothing.
+    window._pull_done(None)
+    window._pulled(_Press(None, 600, 600))
+    assert window._size == (1500, 900)
+
+
+def test_the_window_grows_to_the_left_so_its_right_corner_stays():
+    """The owner, 2026-12-07 23:50: everything at the right, "then not even
+    this X at the far right will jump"."""
+    desktop = (0, 0, 1920, 1080)
+
+    # The upper right corner stays: the window grows to the left and down.
+    assert live_window.opened_at((1500, 300), (800, 500), desktop) == (
+        (700, 300),
+        (0, 0),
+    )
+    # No room to the left, or under it: moved right, or up, by so much, and
+    # moved back by as much when it is shut.
+    assert live_window.opened_at((500, 300), (800, 500), desktop) == (
+        (0, 300),
+        (-300, 0),
+    )
+    assert live_window.opened_at((1500, 900), (800, 500), desktop) == (
+        (700, 580),
+        (0, 320),
+    )
+
+    # What is kept from one session to the next is that corner, read as the
+    # place of the left one for a row of whatever width it has now.
+    assert live_window.from_corner("1500,300", 420) == "1080,300"
+    assert live_window.from_corner("1500,300", 500) == "1000,300"
+    for nothing in (None, "", "here,there", "300"):
+        assert live_window.from_corner(nothing, 420) is None
+
+    # The shut window's corner is told from where it is and how wide; opened
+    # and moved to stay on the screen, it is the corner it will go back to.
+    window = _bare_window(_Root(700, 580, 420, 46), ())
+    assert window._corner() == (1120, 580)
+    window._size, window._moved = (800, 500), (0, 320)
+    assert window._corner() == (1500, 900)
+
+
+def test_the_row_keeps_its_right_corner_when_its_width_changes():
+    class _Head:
+        wide = 420
+
+        def winfo_reqwidth(self):
+            return self.wide
+
+    root = _Root(1080, 300, 420, 46)
+    window = _bare_window(root, ())
+    window._head = _Head()
+
+    window._refit()
+    assert root.moves == []
+    # With Mark in it, or "Ended · 8:32" for a time, it is wider: to the left.
+    window._head.wide = 500
+    window._refit()
+    assert (root.at, window._row_wide, window._corner()) == (
+        (1000, 300),
+        500,
+        (1500, 300),
+    )
+    window._head.wide = 420
+    window._refit()
+    assert root.at == (1080, 300)
+    # Open and wide enough, the window stays as it is; too narrow for its
+    # row, it grows to the left.
+    window._size, window._least = (800, 500), (420, 200)
+    window._at = (700, 300)
+    window._head.wide = 500
+    window._refit()
+    assert (window._size, window._least, root.moves[-1]) == (
+        (800, 500),
+        (500, 200),
+        (1080, 300),
+    )
+    window._size = (450, 500)
+    window._at = (1050, 300)
+    window._head.wide = 520
+    window._refit()
+    assert (window._size, root.at) == ((520, 500), (980, 300))
+
+
+def test_the_signs_are_drawn_in_the_middle_of_their_buttons():
+    """The owner, 2026-12-07 23:50, of the pause sign that stood low in its
+    button: "can you centre this pause button nicely"."""
+    pause, go_on, stop = (
+        live_window.face(label)
+        for label in (
+            live_window.BUTTON_PAUSE,
+            live_window.BUTTON_RESUME,
+            live_window.BUTTON_STOP,
+        )
+    )
+    for width, height in ((38, 24), (37, 25), (52, 31), (44, 22)):
+        for name in (pause, stop):
+            cover = live_window.sign(name, width, height)
+            assert (len(cover), {len(row) for row in cover}) == (height, {width})
+            # As far from the top as from the bottom, from the left as from
+            # the right, to the pixel.
+            assert cover == cover[::-1] == [row[::-1] for row in cover]
+            assert cover[0] == cover[-1] == [0.0] * width
+        # Two bars, further apart than one is wide and hardly further than
+        # the two are wide together (2026-12-08 01:54: "a little further
+        # from each other, a little").
+        middle = live_window.sign(pause, width, height)[height // 2]
+        runs = "".join("#" if share else "." for share in middle).strip(".")
+        bars = [bar for bar in runs.split(".") if bar]
+        assert len(bars) == 2 and len(bars[0]) == len(bars[1])
+        assert len(bars[0]) < runs.count(".") <= 2 * len(bars[0]) + 1
+        # The triangle is the same above and below its middle, and smooth.
+        triangle = live_window.sign(go_on, width, height)
+        assert triangle == triangle[::-1]
+        assert any(0 < share < 1 for row in triangle for share in row)
+
+    # In the picture the sign has its colour, and the button its own around it.
+    rows = live_window.rounded(38, 24, 6, "#4c4c50", "#39393c")
+    drawn = live_window.signed(rows, pause, "#f5f5f6")
+    cover = live_window.sign(pause, 38, 24)
+    for y, row in enumerate(drawn):
+        for x, shade in enumerate(row):
+            assert shade == ("#f5f5f6" if cover[y][x] else rows[y][x])
+    mixed = live_window.signed(rows, go_on, "#f5f5f6")
+    assert len({shade for row in mixed for shade in row}) > 3
+
+
+def test_the_arrow_after_transcript_is_drawn_beside_the_word():
+    """The owner, 2026-12-08 01:54, of the arrow that stood small at the foot
+    of the letters: "place this little line by Transcript a little better"."""
+    down, up = "∨", "∧"
+    assert (live_window.BUTTON_OPEN[-1], live_window.BUTTON_SHUT[-1]) == (down, up)
+
+    def covered(cover):
+        return [
+            (x, y)
+            for y, row in enumerate(cover)
+            for x, share in enumerate(row)
+            if share
+        ]
+
+    for width, height in ((126, 28), (90, 24), (131, 33)):
+        both = {}
+        for name in (down, up):
+            cover = live_window.sign(name, width, height)
+            both[name] = points = covered(cover)
+            # The same left and right of the button's middle, and smooth.
+            assert cover == [row[::-1] for row in cover]
+            assert any(0 < share < 1 for row in cover for share in row)
+            # Wider than high, and well inside the button.
+            across = [x for x, _ in points]
+            rows = [y for _, y in points]
+            assert max(across) - min(across) > max(rows) - min(rows) > 2
+            assert min(rows) > 0 and max(rows) < height - 1
+        # One points down and the other up: the same rows, turned over.
+        low = max(y for _, y in both[down])
+        high = min(y for _, y in both[up])
+        tip = [x for x, y in both[down] if y == low]
+        ends = [x for x, y in both[down] if y == min(y for _, y in both[down])]
+        assert max(tip) - min(tip) < max(ends) - min(ends)
+        assert (high, low) == (
+            min(y for _, y in both[down]),
+            max(y for _, y in both[up]),
+        )
+        # Beside the word: the word is moved left by a few spaces, and the
+        # word with its arrow is in the middle of the button, to a few pixels.
+        words, space = 61, 4
+        spaces, middle = live_window.beside(width, words, space, height)
+        assert spaces >= 1
+        placed = covered(live_window.sign(down, width, height, middle))
+        left = (width - words - spaces * space) / 2
+        right = width - 1 - max(x for x, _ in placed)
+        assert abs(left - right) <= space
+        # The arrow begins after the word's end, with a gap.
+        assert min(x for x, _ in placed) > left + words + 1
+
+
+def test_three_dots_open_the_menu_under_themselves():
+    """The owner, 2026-12-08 01:54: "three upright dots, as settings, that
+    give what a right click anywhere on the row gives"."""
+    dots = live_window.face(live_window.BUTTON_MENU)
+    assert dots == "⋮"
+    for width, height in ((22, 28), (19, 24), (27, 33)):
+        cover = live_window.sign(dots, width, height)
+        assert cover == cover[::-1] == [row[::-1] for row in cover]
+        column = [max(row) for row in cover]
+        runs = "".join("#" if share else "." for share in column).strip(".")
+        assert len([run for run in runs.split(".") if run]) == 3
+
+    desktop = (0, 0, 1920, 1080)
+    # Under the button, right sides in line.
+    assert live_window.popup_under((900, 100, 922, 128), (346, 144), desktop, 4) == (
+        576,
+        132,
+    )
+    # No room under it: over it. No room to the left: at the screen's side.
+    assert live_window.popup_under((900, 1000, 922, 1028), (346, 144), desktop, 4) == (
+        576,
+        852,
+    )
+    assert live_window.popup_under((100, 100, 122, 128), (346, 144), desktop, 4) == (
+        0,
+        132,
+    )
+
+
+def test_the_menu_offers_what_settings_holds_for_the_window():
+    """The owner, 2026-12-07 23:50: "some options from the settings directly
+    here from the menu", the switch for screenshots first, with the shortcut
+    beside hiding."""
+    lines = live_window.menu_lines(False, True, "Ctrl+Shift+Space", True)
+    assert lines == [
+        (live_window.MENU_PRIVATE, "", False),
+        (live_window.MENU_MARK, "", True),
+        (live_window.MENU_HIDE, "Ctrl+Shift+Space", False),
+        (live_window.MENU_RESET, "", False),
+    ]
+    # Without a shortcut, or once the session is over, nothing would bring a
+    # hidden window back: it closes.
+    for key, running in (("", True), ("Ctrl+Shift+Space", False)):
+        leave = live_window.menu_lines(True, False, key, running)[2]
+        assert leave == (live_window.MENU_CLOSE, "", False)
+
+    # Over ✕ the window says that the shortcut shows it again.
+    assert "Ctrl+Shift+Space shows it again" in live_window.close_hint(
+        "Ctrl+Shift+Space", True
+    )
+    assert "session goes on" in live_window.close_hint("", True)
+    assert live_window.close_hint("Ctrl+Shift+Space", False) == "Close"
+
+    # The menu opens under the mouse, the mouse in it; all of it on the screens.
+    desktop = (0, 0, 1920, 1080)
+    lap = live_window._MENU_LAP
+    assert live_window.popup_at((500, 300), (260, 120), desktop) == (
+        500 - lap,
+        300 - lap,
+    )
+    x, y = live_window.popup_at((1900, 1060), (260, 120), desktop)
+    assert (x, x + 260 <= 1920, y < 1060 <= y + 120) == (1660, True, True)
+    assert live_window.popup_at((3, 2), (260, 120), desktop) == (0, 0)
+
+
+def test_the_scrollbar_has_a_thumb_that_says_where_the_text_stands():
+    """The owner, 2026-12-07 23:17, with a picture of the scrollbar in Claude's
+    app: "like this, not as you made it"."""
+    # A quarter of the text is shown: a thumb a quarter of the bar, at the
+    # top, in the middle, at the bottom.
+    assert live_window.thumb(0.0, 0.25, 400, 30) == (0, 100)
+    assert live_window.thumb(0.375, 0.625, 400, 30) == (150, 100)
+    assert live_window.thumb(0.75, 1.0, 400, 30) == (300, 100)
+    # All of it shown, or no room: no thumb.
+    assert live_window.thumb(0.0, 1.0, 400, 30) is None
+    assert live_window.thumb(0.0, 0.5, 20, 30) is None
+    # A long text: the thumb is not shorter than its least, and still
+    # reaches the bottom at the end.
+    assert live_window.thumb(0.99, 1.0, 400, 30) == (370, 30)
+
+    # Dragged, it moves the text to where it stands, and back the same way.
+    for first in (0.0, 0.3, 0.75):
+        top, length = live_window.thumb(first, first + 0.25, 400, 30)
+        assert abs(live_window.scrolled_to(top, length, 400, 0.25) - first) < 0.01
+    assert live_window.scrolled_to(-50, 100, 400, 0.25) == 0.0
+    assert live_window.scrolled_to(900, 100, 400, 0.25) == 0.75
+
 
 def test_one_button_opens_and_shuts_the_transcript_with_an_arrow_that_turns():
     """The owner, 2026-12-07: "let it be a simple drop-down button"."""
     name, arrow = live_window.BUTTON_OPEN.split()
     assert live_window.BUTTON_SHUT.split()[0] == name
-    assert (arrow, live_window.BUTTON_SHUT.split()[1]) == ("▼", "▲")
-    # It is the last one, and stands apart from the others.
+    # A hollow arrow (the owner, 2026-12-07 23:17: "let it be empty").
+    assert (arrow, live_window.BUTTON_SHUT.split()[1]) == ("∨", "∧")
+    # It is the last one named; in the row it stands first of the buttons.
     assert list(live_window.small_buttons(True))[-1] == live_window.BUTTON_OPEN
-    assert config.LIVE_WINDOW_TEXT_CHARACTERS > live_window._LINE_CHARACTERS
+    assert config.LIVE_WINDOW_TEXT_LINES > config.LIVE_WINDOW_TEXT_LEAST_LINES
+    # A little see-through, and never so much that the text is hard to read.
+    assert 0.85 <= config.LIVE_WINDOW_OPACITY < 1
