@@ -3915,6 +3915,26 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 
 ## 6. Journal
 
+### 2026-12-15 — The opened live window comes up as narrow as its row
+
+Work laptop, 11:00. The owner, with two pictures: opened, the window was about a
+hundred pixels wider than when he pulled it as narrow as it goes; "I want it always,
+when I first open it, like on the right, then I can make it larger if I want".
+
+- **Cause:** the transcript opens while the row still says "Live transcript", so the
+  window took that row's width; when the row said only "0:06" a moment later, the
+  row got narrower and the window did not (it only grew with a wider row). No size
+  was kept in the history database, so it was not a size pulled earlier.
+- **Change (`live_window.py`):** while the size was not pulled with the mouse, in
+  this session or an earlier one, the opened window follows its row's width in both
+  directions, its right corner staying. Once pulled, it keeps that size, as before.
+- **Tests:** a new one in `tests/test_live_window.py`; the old one for a wider row
+  now says that window was pulled. `ruff check`, `ruff format --check` and 892 of
+  893 tests pass; `test_app_live.py::test_start_passes_the_settings_and_the_running_session_is_shown`
+  fails on this laptop with and without the change (the page takes longer than the
+  test's 3 s).
+- **Not pushed** (only on the owner's word); not yet seen in a real session.
+
 ### 2026-12-14 — Everything since 2026-12-06 pushed, so that the work laptop gets the Settings tab
 
 Personal laptop, from 09:56. The owner asked whether the last work had gone to

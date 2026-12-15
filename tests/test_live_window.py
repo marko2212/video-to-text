@@ -530,6 +530,7 @@ def _bare_window(root, grips):
     window._size = None
     window._least = (0, 0)
     window._pull = None
+    window._by_hand = False
     window._at = root.at
     window._row_wide = root.size[0]
     window._menu = _NoMenu()
@@ -793,8 +794,9 @@ def test_the_row_keeps_its_right_corner_when_its_width_changes():
     window._head.wide = 420
     window._refit()
     assert root.at == (1080, 300)
-    # Open and wide enough, the window stays as it is; too narrow for its
-    # row, it grows to the left.
+    # Open and pulled wide enough, the window stays as it is; too narrow for
+    # its row, it grows to the left.
+    window._by_hand = True
     window._size, window._least = (800, 500), (420, 200)
     window._at = (700, 300)
     window._head.wide = 500
@@ -809,6 +811,39 @@ def test_the_row_keeps_its_right_corner_when_its_width_changes():
     window._head.wide = 520
     window._refit()
     assert (window._size, root.at) == ((520, 500), (980, 300))
+
+
+def test_the_opened_window_not_pulled_follows_its_row_in_and_out():
+    """The owner, 2026-12-15: opened while the row still said "Live
+    transcript", the window kept that width once the row said only "0:06";
+    it is to come up as narrow as it can be pulled."""
+
+    class _Head:
+        wide = 520
+
+        def winfo_reqwidth(self):
+            return self.wide
+
+    root = _Root(980, 300, 520, 46)
+    window = _bare_window(root, ())
+    window._head = _Head()
+    window._size, window._least = (520, 500), (520, 200)
+
+    # The row gets narrower: so does the window, its right corner staying.
+    window._head.wide = 420
+    window._refit()
+    assert (window._size, window._least, root.at) == (
+        (420, 500),
+        (420, 200),
+        (1080, 300),
+    )
+    # Once pulled with the mouse, it keeps the width it was pulled to.
+    window._by_hand = True
+    window._size = (700, 500)
+    window._at = (800, 300)
+    window._head.wide = 380
+    window._refit()
+    assert (window._size, window._least) == ((700, 500), (380, 200))
 
 
 def test_the_signs_are_drawn_in_the_middle_of_their_buttons():

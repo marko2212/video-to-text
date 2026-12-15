@@ -1831,6 +1831,12 @@ class _Window:
         self._size: tuple[int, int] | None = None
         self._least = (0, 0)
         self._pull: tuple[int, int, int, int, int, int, int, int] | None = None
+        # Whether that size was pulled with the mouse (now or in an earlier
+        # session). Not pulled, the opened window follows its row's width, in
+        # and out: opened while the row still says "Live transcript", it got
+        # that row's width and kept it once the row said only "0:06" (the
+        # owner, 2026-12-15: it is to come up as narrow as it can be pulled).
+        self._by_hand = False
         # The buttons' pictures (see `rounded` and `signed`), each made
         # once; and for each button its width, its colours, the sign drawn
         # on it with the sign's colour, its picture and its picture under
@@ -2473,9 +2479,10 @@ class _Window:
         if not self._size:
             self._put(x + self._row_wide - wide, y)
         else:
-            # Open, it is as wide as it was pulled; never narrower than its row.
+            # Open, it is as wide as it was pulled; never narrower than its
+            # row. Not pulled, as wide as its row, narrower too.
             self._least = (wide, self._least[1])
-            if self._size[0] < wide:
+            if self._size[0] < wide or (not self._by_hand and self._size[0] != wide):
                 x += self._size[0] - wide
                 self._size = (wide, self._size[1])
                 self._put(x, y)
@@ -2583,8 +2590,10 @@ class _Window:
             spare = LIVE_WINDOW_TEXT_LINES - LIVE_WINDOW_TEXT_LEAST_LINES
             self._least = (row, natural[1] - spare * self._line_tall)
             desktop = _desktop(root)
+            stored = self._stored().get(PREFERENCE_SIZE)
+            self._by_hand = bool(stored)
             self._size = sized(
-                self._stored().get(PREFERENCE_SIZE),
+                stored,
                 natural,
                 self._least,
                 (desktop[2] - desktop[0], desktop[3] - desktop[1]),
@@ -2604,6 +2613,7 @@ class _Window:
             tall = root.winfo_reqheight() - self._more.winfo_reqheight()
             self._more.pack_forget()
             self._size = None
+            self._by_hand = False
             self._moved = (0, 0)
             self._row_wide = row
             self._at = (corner[0] - row, corner[1])
@@ -2972,6 +2982,7 @@ class _Window:
             return
         sideways, down = self._pull[6:]
         self._pull = None
+        self._by_hand = True
         # The right side or the upper one, put somewhere by hand, is where
         # the shut window's corner is from now on.
         left, up = self._moved
