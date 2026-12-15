@@ -3933,7 +3933,8 @@ when I first open it, like on the right, then I can make it larger if I want".
   893 tests pass; `test_app_live.py::test_start_passes_the_settings_and_the_running_session_is_shown`
   fails on this laptop with and without the change (the page takes longer than the
   test's 3 s).
-- **Not pushed** (only on the owner's word); not yet seen in a real session.
+- **Pushed** on the owner's word ("yes, send it") as `d258624`; CI green.
+  Not yet seen in a real session.
 
 ### 2026-12-14 — Everything since 2026-12-06 pushed, so that the work laptop gets the Settings tab
 
