@@ -267,12 +267,15 @@ as it stands to a chat model (ask.py)
   (`THIN_CHUNK_MIN_MEDIAN_WORDS_PER_MINUTE`): a recording that is mostly silence,
   music or a demo has no typical rate to compare with, and re-sending its quiet chunks
   would only cost money. A chunk with nothing before it to compare with — the first — is
-  judged at the end of the run (next bullet); only a recording of one chunk is never
-  judged. The
+  judged at the end of the run (next bullet); a chunk with nothing at all to compare
+  with — the only one of a short recording — was never judged until 2026-12-16, and is
+  held against slow speech since ("A part with nothing to compare with…", below). The
   result panel warns with the stretches, History repeats the warning for as long as the
   row lives (the records are in `usage_json`, see below). Cost of a false alarm: one
   chunk sent again (~$0.03 for five minutes) and a marker the reader can check against
-  the audio. Rejected: an absolute floor (silence is legitimate), and comparing against
+  the audio. Rejected: an absolute floor (silence is legitimate) — for a run with other
+  parts to compare with; a part with none has one since 2026-12-16, counted over its
+  speech, so silence is still left out (below) — and comparing against
   a local pass by default (minutes of CPU per run; it is the opt-in cross-check below).
   A local pass over the parts still flagged after the split *is* the default since
   2026-11-20 ("Parts still incomplete are filled…", below): it costs the time of those
@@ -322,13 +325,59 @@ as it stands to a chat model (ask.py)
   check every such start would be paid for twice and marked `⚠️`. **A half that fails**
   (no connection, no credit) does not fail the run — every other chunk is already paid
   for: the first answer is kept, marked `⚠️`, and what was paid is counted. Not covered:
-  a recording of one chunk (nothing to compare with; `--verify` is the check there), and
+  a recording of one chunk (nothing to compare with — held against slow speech since
+  2026-12-16, next bullet), and
   the transcripts already in History that lost their start — they stay as they are until
   the recording is run again. *Checked on the stand-up's first ten minutes (scratch
   folders, $0.034): chunk 000 answered with 6 words, was found thin against 101
   words/min, and its halves came back with 238 and 215 words — the local `medium` pass
   had heard 460 there — with no `⚠️`. So the same audio the model gave up on as one
   4:50 chunk it transcribed in full as two.*
+- **A part with nothing to compare with is held against slow speech** *(2026-12-16)*. A
+  2:17 phone call (`.amr`, one part 0:00–2:12; work laptop, History row 36) came back
+  `done` with 17 words for 98.2 s of speech — 10 words/min — an empty `notices` and a
+  transcript of one sentence; the same stretch through `gpt-4o-transcribe`,
+  `gpt-transcribe`, `gpt-4o-mini-transcribe` and `whisper-1` gave 134–147 words. The
+  guard compares a part with the run's others, and a recording of one part has none, so
+  it was never judged (the first-chunk bullet above left it open). Now `_judge_unjudged`
+  tells "nothing votes" (`_votes` empty: no other part, or none with 30 s of speech)
+  from "the run is too slow to judge by" (the median under 40, left alone as before),
+  and holds such a part against `THIN_ALONE_TYPICAL_WORDS_PER_MINUTE` (80) at the same
+  share, three quarters: under 60 words a minute of speech, with its 30 s of speech, it
+  is split and sent again like any thin part; halves still under are kept, marked and
+  filled by local Whisper as usual. **Why 80:** the History of both laptops was read
+  read-only, numbers only (87 one-part runs, most of them recordings sent through
+  several models, so each answer could be held against the others): answers that held
+  all or nearly all of their speech were at 82 words/min of speech or more (the
+  slowest, the call above, at 82–90 through the other four models), the three that had
+  lost it all at 0–11 (rows 283 and 358 on the personal laptop, row 36 here), and
+  answers that had lost a quarter to a half at 64–108, among the whole ones. So 60 takes
+  every total loss with a wide margin and no known whole answer; 70 would have taken
+  two partial losses more (64 and 68) a sixth under the slowest whole answer; no bar
+  separates the partial losses, as no share does among several parts. **Why no loudness
+  check:** `_holds_sound` measures a part against the parts that answered normally, and
+  there are none; the 30 s of measured speech (`sound_profile`, a line under the part's
+  own loudest window) is what keeps a silent recording from being sent again. A false
+  alarm costs one more request for under five minutes (~$0.03) and, if the halves stay
+  under, a local pass and a `⚠️`. **The note:** because the bar is a fixed rate, a slow
+  speaker can be sent again, so `notices` says it every time (`describe_alone`, an info
+  notice from `runs.run_warnings`: "Part 0:00–2:12 had no other part to compare with and
+  came back with 17 words (10 a minute of speech, where even slow speech has about 80),
+  so it was sent again in two halves, which came back with N words."). To make that
+  possible, the first piece of any part sent again now carries `sent_again` in its row
+  record (`reason`, `words`, `words_per_min` of the answer it replaced; figures only,
+  the text stays in `data/runs/`), and the records judged this way carry `alone`, which
+  makes the `⚠️` line say "where even slow speech has about 80" instead of "in the
+  rest". **Not covered:** a part with under 30 s of speech (a short voice message:
+  rows 362–371 on the personal laptop, two stretches of 23 and 26 s of speech sent ten
+  times through four models, came back with 1–29 words, where `whisper-1` gave 57 and
+  42 — §5 P1), and a part that lost a quarter to a half of its speech. *Checked through the command line (scratch folders,
+  a copy of the code with no `.env` above it, `scripts/dev/fake_openai.py` behind a
+  router that answered the first request with one sentence) on a 2:03 synthetic call
+  (Windows TTS, 73.5 s of speech): 14 words, 11 a minute, sent again in halves that
+  came back with 218 words, one info notice; with every answer one sentence, both
+  halves marked `⚠️` and named in the warning; with every answer whole, one request
+  and no notice.*
 - **Thin is judged over speech, and a split part keeps what OpenAI first returned**
   *(2026-11-16)*. A 78-minute meeting (row 230) showed two gaps in the guard. Its part
   0:00–5:01 came back with 166 words and was split; the half 0:00–2:30 returned 8 words
@@ -2795,6 +2844,10 @@ log of that night). What follows is why it is the way it is.
 - **A part a third short is caught too** *(2026-11-24)*: the thin bar is three quarters
   of the typical words per minute, not a half (`THIN_CHUNK_SHARE` 0.75), after two parts
   that had lost speech passed at 0.56 and 0.68
+- **A recording of one part is judged too** *(2026-12-16)*: a part with nothing to
+  compare with is held against slow speech (80 words a minute, sent again under 60),
+  and `notices` says when it was; a 2:17 call had come back with one sentence and no
+  notice
 - **A thin part can be explained afterwards** *(2026-11-16)*: words per minute are
   counted over the part's speech, so a mostly silent part is no longer marked; a split
   part keeps OpenAI's first answer in its saved parts; every part logs its speech,
@@ -3524,8 +3577,8 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       judged once the others are back"). Found on the first real recording through the
       command line, a 15:26 stand-up: part 000 (0:00–4:50) came back with 5 words in
       4.3 s, twice, while a local pass heard about 460–590 words there, and the run
-      ended `done` with no notice. Left open on purpose: a recording of one chunk, and
-      the next item.
+      ended `done` with no notice. Left open on purpose: a recording of one chunk (done
+      2026-12-16, the item after next), and the next item.
 - [ ] **Transcripts already in History that lost their start** (found 2026-11-15, the
       owner's call). Three earlier runs have a first chunk far under the rest with sound
       in it: History rows 200 (13 words/min against 141; the run started at 14:34 of the
@@ -3533,6 +3586,18 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       Their recordings are still in the project's `Meeting` folder. Running them again
       now recovers the start (about $0.13 and $0.10 for the two shorter ones, $0.26 for
       the long one); row 222 is the stand-up's first, incomplete run and 223 its verified one.
+- [x] **A recording of one part was never judged, and a 2:17 call came back with one
+      sentence** — fixed 2026-12-16 (§3 Transcription, "A part with nothing to compare
+      with is held against slow speech"). 17 words for 98 s of speech, `done`, no
+      notice; four models gave 134–147 there.
+- [ ] **A voice message with under 30 s of speech is never judged** (found 2026-12-16
+      in the replay for the item above; the owner decides). Two stretches of 23 and 26 s
+      of speech, sent ten times through four models (personal laptop, rows 362–371),
+      came back with 1–29 words, where `whisper-1` gave 57 and 42 (and once 1).
+      `THIN_MIN_SPEECH_SECONDS` keeps such a part out on purpose (a rate over a few
+      seconds says nothing, §3), and a part under a minute cannot be split
+      (`MIN_SPLIT_SECONDS`), so the repair would be the local fill alone, or sending it
+      once more whole. First: how many real messages are that short and that thin.
 - [x] **A part that loses a stretch without falling to half the others' rate is not
       flagged, so nothing fills it** (found 2026-11-20, rows 240–241). Part 40:03–45:05
       of a 48-minute meeting came back with 108 words/min against about 155 and had lost
@@ -3932,6 +3997,46 @@ Collected on 2026-12-25 from the journal, the research documents and the long it
 | Model prices in `config.py` against OpenAI's pricing pages | not recorded | 2026-09-25 | | by hand |
 
 ## 6. Journal
+
+### 2026-12-16 — A recording of one part is held against slow speech
+
+*Work laptop, written at 18:09, a session started from another one.* A 2:17 phone call
+(`.amr`, one part 0:00–2:12, History row 36 here) came back `done` with 17 words for
+98.2 s of speech (10 words/min), an empty `notices` and one sentence of transcript; the
+same command with `--from 0:00 --to 2:17` through `gpt-4o-transcribe`, `gpt-transcribe`,
+`gpt-4o-mini-transcribe` and `whisper-1` gave 134–147 words (rows 37–40). The thin guard
+compares a part with the run's others, and a part alone has none.
+
+- **Measured first** (read-only, numbers only, both laptops' History; the personal one
+  over SSH with `drugi-laptop.py pokreni`, a script that opened the database read-only):
+  484 whole-looking parts with 30 s of speech or more, and the 87 one-part runs. Whole
+  answers of one part: 82 words/min of speech or more; total losses 0–11; partial
+  losses 64–108. The choice and the figures are in §3, "A part with nothing to compare
+  with…", and in `config.py` beside `THIN_ALONE_TYPICAL_WORDS_PER_MINUTE` (80; the bar
+  is three quarters of it, 60).
+- **Built:** `_votes` (who sets a typical rate) out of `_thin_floor`; `_judge_unjudged`
+  holds a part against slow speech when nothing votes, without the loudness check (there
+  is no normal part to measure against); `alone` goes through `_send_again_in_halves`,
+  `_transcribe_span`, `_send`, `_auto_chunking_retry` and `_chunk_record` into the
+  records, the `⚠️` line, the warning and the log line; `chunk_records` adds
+  `sent_again` (figures of a replaced answer) to the row; `describe_alone` gives the info
+  notice, first in `runs.run_warnings`.
+- **Tests:** seven new in `tests/test_pipeline.py` (an only part at 10, 55, 65 and 85
+  words/min; one that stays thin; one with 20 s of speech; one whose other part is a
+  silent tail); three older ones got audio or answers a real run would have (two had a
+  5-minute and a 2-minute tone answered with a few words, which is now rightly a thin
+  part), and the one that keeps the first answer out of the row checks `sent_again`.
+  With the rule switched off, four of the new tests fail. `ruff check` and
+  `ruff format --check` clean; 900 tests pass with ffmpeg, 899 of 900 without — the one
+  is `test_app_live.py::test_start_passes_the_settings_and_the_running_session_is_shown`,
+  which passes alone (the page is slow under the full suite here, as on 2026-12-15).
+- **Checked through the command line** with `scripts/dev/fake_openai.py`, scratch
+  folders and a copy of the code with no `.env` above it, on a 2:03 synthetic call: see
+  §3. Seen there: the fake's own answer, one sentence twelve times, is (rightly) judged a
+  loop, so a whole answer for such a check must not repeat itself.
+- README (features) and the repo's skill (step 4, the second case) say it. Committed
+  locally, not pushed (the owner says when). Open: §5 P1, "A voice message with under
+  30 s of speech is never judged".
 
 ### 2026-12-15 — The opened live window comes up as narrow as its row
 

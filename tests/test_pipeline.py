@@ -20,6 +20,7 @@ import checkpoints
 import config
 import db
 import openai_api
+import runs
 import transcribe
 from exceptions import (
     IncompleteTranscriptionError,
@@ -676,7 +677,10 @@ def test_a_first_chunk_that_fails_after_a_split_still_reports_what_it_paid(pipel
 
 
 def test_a_chosen_stretch_is_the_only_audio_sent(pipeline):
-    client = FakeClient(lambda name, ms: _text(f"Said in {name}."))
+    # Five minutes of sound need about as many words as speech has, or the
+    # only part is sent again (see the tests of a part with nothing to
+    # compare with).
+    client = FakeClient(lambda name, ms: _text(f"Said in {name}. " + _speech(600)))
 
     text = pipeline.run(_tone(10 * MINUTE), client, span=(120.0, 420.0))
 
@@ -898,20 +902,142 @@ def test_a_half_that_is_still_thin_is_kept_and_marked(pipeline):
     assert warning.endswith("The transcript marks them ⚠️.")
 
 
-def test_an_only_chunk_cannot_be_thin_and_a_quiet_recording_never_is(pipeline):
-    # No other chunk to compare with: the answer is taken as it is.
-    first = FakeClient(lambda n, ms: _text("short.", tokens=5))
-    pipeline.run(_tone(5 * MINUTE), first)
-    assert [name for name, _ in first.calls] == ["chunk_000"]
-
+def test_a_quiet_recording_is_never_judged(pipeline):
     # A recording with little speech (2 words/min throughout) has no typical
-    # rate worth a comparison, so an empty chunk is not re-sent either.
+    # rate worth a comparison, so an empty chunk is not re-sent. Its parts do
+    # vote, so it is not a part with nothing to compare with either.
     quiet = FakeClient(
         lambda n, ms: _text("" if n == "chunk_002" else _speech(10), tokens=20)
     )
     pipeline.run(_tone(15 * MINUTE), quiet)
     assert [name for name, _ in quiet.calls] == ["chunk_000", "chunk_001", "chunk_002"]
     assert "⚠️" not in pipeline.output.read_text(encoding="utf-8")
+
+
+# --- a part with nothing to compare with: held against slow speech ---------------
+#
+# A 2:17 phone call (2026-12-16) was one part: it came back with 17 words for
+# 98 s of speech (10 words/min) and no warning, where four models gave 134–147.
+# The guard compares a part with the run's others, and there were none.
+
+
+def _alone(words: int):
+    """Answer the only part with ``words`` words, each half with 300 (120 a minute)."""
+
+    def answer(name, ms):
+        if name == "chunk_000":
+            return _text(_speech(words), tokens=words)
+        return _text(_speech(300, start=1_000), tokens=400)
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("words", "sent_again"),
+    [
+        (50, True),  # 10 words/min of speech, the phone call's rate
+        (275, True),  # 55: under three quarters of slow speech (60)
+        (325, False),  # 65: slow, and above the bar
+        (425, False),  # 85: the slowest whole answer measured, a phone call
+    ],
+)
+def test_an_only_part_is_held_against_slow_speech(pipeline, words, sent_again):
+    client = FakeClient(_alone(words))
+    text = pipeline.run(_tone(5 * MINUTE), client)
+
+    calls = [name for name, _ in client.calls]
+    assert calls == (
+        ["chunk_000", "chunk_000a", "chunk_000b"] if sent_again else ["chunk_000"]
+    )
+    assert "⚠️" not in text
+    records = pipeline.spent[-1]["chunks"]
+    assert not any(r["thin"] for r in records)
+    notices = runs.run_warnings(pipeline.spent[-1])
+    if not sent_again:
+        assert notices == []
+        assert "typical_words_per_min" not in records[0]
+        return
+    # The halves were judged against the same bar, and the row says so.
+    assert all(r["alone"] and r["typical_words_per_min"] == 80 for r in records)
+    assert records[0]["sent_again"]["reason"] == "thin"
+    assert records[0]["sent_again"]["words"] == words
+    assert notices == [
+        (
+            "info",
+            "Part 0:00–5:00 had no other part to compare with and came back with "
+            f"{words} words ({words / 5:.0f} a minute of speech, where even slow "
+            "speech has about 80), so it was sent again in two halves, which came "
+            "back with 600 words.",
+        )
+    ]
+
+
+def test_an_only_part_that_stays_thin_is_marked_and_named(pipeline):
+    client = FakeClient(lambda name, ms: _text("can you hear me now?", tokens=5))
+    text = pipeline.run(_tone(5 * MINUTE), client)
+
+    assert [name for name, _ in client.calls] == [
+        "chunk_000",
+        "chunk_000a",
+        "chunk_000b",
+    ]
+    assert text.count("where even slow speech has about 80), so speech here") == 2
+    assert "in the rest" not in text
+    records = pipeline.spent[-1]["chunks"]
+    assert [r["thin"] for r in records] == [True, True]
+    notices = runs.run_warnings(pipeline.spent[-1])
+    assert [level for level, _ in notices] == ["info", "warning"]
+    assert notices[0][1].startswith(
+        "Part 0:00–5:00 had no other part to compare with and came back with 5 "
+        "words (1 a minute of speech"
+    )
+    assert notices[0][1].endswith("which came back with 10 words.")
+    assert notices[1][1].startswith("Speech may be missing in 2 part(s) — 0:00–")
+    assert (
+        notices[1][1].count(
+            "(2 words/min against about 80 for slow speech, no other part to compare "
+            "with)"
+        )
+        == 2
+    )
+
+
+def test_an_only_part_with_little_speech_is_taken_as_it_is(pipeline):
+    # 20 s of speech in a minute and a half: two words say nothing about it.
+    audio = _tone(20_000) + AudioSegment.silent(duration=70_000, frame_rate=16000)
+    client = FakeClient(lambda name, ms: _text("hello there.", tokens=3))
+    pipeline.run(audio, client)
+
+    assert [name for name, _ in client.calls] == ["chunk_000"]
+    assert runs.run_warnings(pipeline.spent[-1]) == []
+
+
+def test_a_part_whose_others_hold_too_little_speech_has_nothing_to_compare_with(
+    pipeline,
+):
+    # The second part is a silent tail: it does not vote, so the first is held
+    # against slow speech, as if it were the only one.
+    audio = _tone(5 * MINUTE) + AudioSegment.silent(
+        duration=4 * MINUTE, frame_rate=16000
+    )
+
+    def answer(name, ms):
+        if name == "chunk_001":
+            return _text("", tokens=1)
+        return _alone(10)(name, ms)
+
+    client = FakeClient(answer)
+    pipeline.run(audio, client)
+
+    assert [name for name, _ in client.calls] == [
+        "chunk_000",
+        "chunk_001",
+        "chunk_000a",
+        "chunk_000b",
+    ]
+    records = pipeline.spent[-1]["chunks"]
+    assert [r["part"] for r in records] == ["000a", "000b", "001"]
+    assert records[0]["alone"] and not records[0]["thin"]
 
 
 @pytest.mark.parametrize("part", ["002", "000"])  # judged at once, or at the end
@@ -1342,6 +1468,16 @@ def _whisper():
     return FakeWhisper([SimpleNamespace(start=s, end=e, text=t) for s, e, t in _SAID])
 
 
+def _spoken(said, length_ms: int) -> AudioSegment:
+    """Sound where ``said`` was spoken, silence elsewhere."""
+    audio = AudioSegment.silent(duration=length_ms, frame_rate=16000)
+    for start, end, _ in said:
+        audio = audio.overlay(
+            _tone(int((end - start) * 1000)), position=int(start * 1000)
+        )
+    return audio
+
+
 def test_the_local_pass_re_times_the_transcript_and_fills_what_the_api_lacked(
     pipeline,
 ):
@@ -1355,7 +1491,12 @@ def test_the_local_pass_re_times_the_transcript_and_fills_what_the_api_lacked(
     whisper = _whisper()
     client = FakeClient(lambda n, ms: _text(api_text, tokens=60))
 
-    text = pipeline.run(_tone(2 * MINUTE), client, verify=(whisper, "base"))
+    # 28 s of speech: too little for the only part to be judged thin (two
+    # minutes of sound with 22 words would be sent again first).
+    audio = _spoken(_SAID, 2 * MINUTE)
+    text = pipeline.run(audio, client, verify=(whisper, "base"))
+
+    assert [name for name, _ in client.calls] == ["chunk_000"]
 
     assert whisper.calls == 1
     lines = text.strip().split("\n\n")
@@ -1956,8 +2097,15 @@ def test_a_thin_answer_split_in_halves_keeps_its_text_and_numbers(pipeline, capl
     assert first["record"]["request"]["chunking_strategy"] is None
     # The split marker holds it too, so a resumed run still has it.
     assert _saved("part_002")["first_answer"] == first
-    # The halves are what the transcript and the history row use.
-    assert "first_answer" not in pipeline.spent[-1]["chunks"][2]
+    # The halves are what the transcript and the history row use; the row
+    # keeps the replaced answer's figures, not its text.
+    record = pipeline.spent[-1]["chunks"][2]
+    assert "first_answer" not in record
+    assert record["sent_again"] == {
+        "reason": "thin",
+        "words": 12,
+        "words_per_min": first["record"]["words_per_min"],
+    }
     [line] = [m for m in caplog.messages if m.startswith("Part 002 is thin")]
     assert '"the start of a long thin answer xxx' in line
     assert 'xxx and its very end"' in line and " … " in line

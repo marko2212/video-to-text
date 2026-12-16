@@ -54,6 +54,7 @@ from config import (
     SILENCE_MIN_SECONDS,
     TARGET_CHANNELS,
     TARGET_SAMPLE_RATE,
+    THIN_ALONE_TYPICAL_WORDS_PER_MINUTE,
     THIN_CHUNK_MIN_MEDIAN_WORDS_PER_MINUTE,
     THIN_CHUNK_SHARE,
     THIN_MIN_SPEECH_SECONDS,
@@ -173,7 +174,11 @@ def format_visual_note(note: dict[str, Any]) -> str:
 
 
 def format_thin_marker(
-    start: float, end: float, rate: float, typical: float | None
+    start: float,
+    end: float,
+    rate: float,
+    typical: float | None,
+    alone: bool = False,
 ) -> str:
     """Render the line that marks a part whose answer had far too few words.
 
@@ -182,23 +187,50 @@ def format_thin_marker(
         end: Where it ends (seconds).
         rate: Words per minute of speech the answer had.
         typical: Words per minute of the run's other parts, when known.
+        alone: True when no other part could be compared with, and
+            ``typical`` is the rate of slow speech instead.
 
     Returns:
         A line that cannot be mistaken for speech.
     """
     return (
         f"{_MISSING_MARKER} ({_format_clock(start)}–{_format_clock(end)}) "
-        f"{_thin_reason(rate, typical)}, so speech here may be missing."
+        f"{_thin_reason(rate, typical, alone)}, so speech here may be missing."
     )
 
 
-def _thin_reason(rate: float, typical: float | None) -> str:
+def _thin_reason(rate: float, typical: float | None, alone: bool = False) -> str:
     """Say why a part was judged thin (the start of its marker line)."""
-    against = f" against about {typical:.0f} in the rest" if typical else ""
+    if alone and typical:
+        against = f", where even slow speech has about {typical:.0f}"
+    else:
+        against = f" against about {typical:.0f} in the rest" if typical else ""
     return (
         "This part came back with far fewer words than expected "
         f"({rate:.0f} a minute of speech{against})"
     )
+
+
+def _thin_against(record: dict[str, Any]) -> str:
+    """Say what a thin part's rate was held against, for the run's warning.
+
+    Args:
+        record: A thin part's record.
+
+    Returns:
+        ``" against about 120"``, ``" against about 80 for slow speech, no
+        other part to compare with"``, or nothing when the record has no
+        typical rate.
+    """
+    typical = record.get("typical_words_per_min")
+    if not typical:
+        return ""
+    if record.get("alone"):
+        return (
+            f" against about {typical:.0f} for slow speech, no other part to "
+            "compare with"
+        )
+    return f" against about {typical:.0f}"
 
 
 def format_looped_marker(start: float, end: float, share: float) -> str:
@@ -286,10 +318,11 @@ def _flags(piece: dict[str, Any]) -> list[tuple[str, str]]:
     if piece.get("thin"):
         rate = record.get("words_per_min", 0.0)
         typical = record.get("typical_words_per_min")
+        alone = bool(record.get("alone"))
         flags.append(
             (
-                format_thin_marker(piece["start"], end, rate, typical),
-                _thin_reason(rate, typical),
+                format_thin_marker(piece["start"], end, rate, typical, alone),
+                _thin_reason(rate, typical, alone),
             )
         )
     if piece.get("looped"):
@@ -1241,17 +1274,31 @@ def _thin_floor(pieces: list[dict[str, Any]]) -> float | None:
     Returns:
         The floor, or ``None`` while there is nothing to compare with.
     """
-    rates = [
-        _speech_rate([piece])
-        for piece in pieces
-        if not piece.get("thin") and _speech_seconds(piece) >= THIN_MIN_SPEECH_SECONDS
-    ]
+    rates = _votes(pieces)
     if not rates:
         return None
     median = statistics.median(rates)
     if median < THIN_CHUNK_MIN_MEDIAN_WORDS_PER_MINUTE:
         return None
     return THIN_CHUNK_SHARE * median
+
+
+def _votes(pieces: list[dict[str, Any]]) -> list[float]:
+    """Return the words per minute of speech of the pieces that set a typical rate.
+
+    Args:
+        pieces: Transcribed pieces.
+
+    Returns:
+        The rate of each piece that is not flagged thin and holds at least
+        ``THIN_MIN_SPEECH_SECONDS`` of speech; empty when none does, i.e. when
+        there is nothing to compare another part with.
+    """
+    return [
+        _speech_rate([piece])
+        for piece in pieces
+        if not piece.get("thin") and _speech_seconds(piece) >= THIN_MIN_SPEECH_SECONDS
+    ]
 
 
 def _chunk_record(
@@ -1264,6 +1311,7 @@ def _chunk_record(
     thin_floor: float | None,
     sound: dict[str, Any] | None = None,
     request: dict[str, Any] | None = None,
+    alone: bool = False,
 ) -> dict[str, Any]:
     """Describe one answered chunk, for the log and the history row.
 
@@ -1278,6 +1326,8 @@ def _chunk_record(
         sound: The part's :func:`sound_profile`; without it the whole part
             counts as speech.
         request: The :func:`request_parameters` it was sent with.
+        alone: True when the floor is the one for a part with nothing to
+            compare with (``THIN_ALONE_TYPICAL_WORDS_PER_MINUTE``).
 
     Returns:
         A JSON-serialisable record with ``part``, ``start``, ``end``,
@@ -1286,8 +1336,9 @@ def _chunk_record(
         ``silence_seconds``, ``mean_dbfs``, ``request``, ``request_id``,
         ``thin``, ``capped``, ``repeat_share`` and ``looped`` (see
         :func:`is_looped`), plus ``typical_words_per_min`` when a floor was in
-        force. A part with less than ``THIN_MIN_SPEECH_SECONDS`` of speech is
-        never thin.
+        force, and ``alone`` when that floor was the one for a part with
+        nothing to compare with. A part with less than
+        ``THIN_MIN_SPEECH_SECONDS`` of speech is never thin.
     """
     start_ms, end_ms = span
     text = str(result.text)
@@ -1323,6 +1374,8 @@ def _chunk_record(
     }
     if thin_floor is not None:
         record["typical_words_per_min"] = round(thin_floor / THIN_CHUNK_SHARE)
+        if alone:
+            record["alone"] = True
     return record
 
 
@@ -1335,7 +1388,12 @@ def _log_record(record: dict[str, Any]) -> None:
     flags = ""
     if record["capped"]:
         flags += ", capped"
-    if record["thin"]:
+    if record["thin"] and record.get("alone"):
+        flags += (
+            ", thin (no other part to compare with; slow speech has "
+            f"{record['typical_words_per_min']} words/min)"
+        )
+    elif record["thin"]:
         flags += f", thin (typical {record['typical_words_per_min']} words/min)"
     if record.get("looped"):
         flags += f", looped ({record['repeat_share']:.0%} of it repeats)"
@@ -1378,8 +1436,11 @@ def chunk_records(pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
         One record per piece, in order, each with an ``index`` (the chunk's
         number in the plan), and for a part local Whisper checked, its
         ``local_check`` (``model``, ``local_words``, ``added_words``, or
-        ``error``). A piece saved before records existed gets one made from its
-        text and usage, without a request id.
+        ``error``). The first piece of a part that was sent again carries
+        ``sent_again``: the ``reason`` and the ``words`` and ``words_per_min``
+        of the answer it replaced — figures only, its text stays in the saved
+        parts (``first_answer``). A piece saved before records existed gets
+        one made from its text and usage, without a request id.
     """
     records = []
     for position, piece in enumerate(pieces):
@@ -1410,6 +1471,14 @@ def chunk_records(pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
         records.append({"index": int(digits) if digits else position, **record})
         if check is not None:
             records[-1]["local_check"] = check
+        first = piece.get("first_answer")
+        if first is not None:
+            replaced = first.get("record") or {}
+            records[-1]["sent_again"] = {
+                "reason": first.get("reason"),
+                "words": replaced.get("words", len(str(first.get("text", "")).split())),
+                "words_per_min": replaced.get("words_per_min"),
+            }
     return records
 
 
@@ -1437,8 +1506,7 @@ def describe_flagged(chunks: list[dict[str, Any]]) -> str | None:
         where = f"{_format_clock(record['start'])}–{_format_clock(record['end'])}"
         why = []
         if record.get("thin"):
-            typical = record.get("typical_words_per_min")
-            against = f" against about {typical:.0f}" if typical else ""
+            against = _thin_against(record)
             why.append(f"{record.get('words_per_min', 0):.0f} words/min{against}")
         if record.get("capped"):
             why.append("stopped at the output cap")
@@ -1459,6 +1527,39 @@ def describe_flagged(chunks: list[dict[str, Any]]) -> str | None:
     )
 
 
+def describe_alone(chunks: list[dict[str, Any]]) -> str | None:
+    """Phrase what became of a part that had no other part to compare with.
+
+    Such a part is held against a fixed rate of slow speech, not against the
+    run's own (``THIN_ALONE_TYPICAL_WORDS_PER_MINUTE``), so a slow speaker can
+    be sent again too: the note says it was, and what came back, so the extra
+    request is explained and the answer can be judged by the reader.
+
+    Args:
+        chunks: Records from :func:`chunk_records` (as saved with the row).
+
+    Returns:
+        One sentence per such part that was sent again, or ``None`` when none
+        was. A part still thin afterwards is named by :func:`describe_flagged`.
+    """
+    phrases = []
+    for record in chunks:
+        first = record.get("sent_again") or {}
+        if not record.get("alone") or first.get("reason") != "thin":
+            continue
+        now = [other for other in chunks if other["index"] == record["index"]]
+        where = f"{_format_clock(now[0]['start'])}–{_format_clock(now[-1]['end'])}"
+        how = "in two halves, which came" if len(now) > 1 else "once more, and came"
+        phrases.append(
+            f"Part {where} had no other part to compare with and came back with "
+            f"{first.get('words', 0)} words ({first.get('words_per_min') or 0:.0f} "
+            "a minute of speech, where even slow speech has about "
+            f"{record.get('typical_words_per_min', 0):.0f}), so it was sent again "
+            f"{how} back with {sum(other.get('words', 0) for other in now)} words."
+        )
+    return " ".join(phrases) or None
+
+
 def _transcribe_span(
     audio: AudioSegment,
     span: tuple[int, int],
@@ -1469,6 +1570,7 @@ def _transcribe_span(
     name: str,
     may_split: bool = True,
     thin_floor: float | None = None,
+    alone: bool = False,
 ) -> list[dict[str, Any]]:
     """Transcribe one stretch of audio, splitting it once if the answer is incomplete.
 
@@ -1491,6 +1593,8 @@ def _transcribe_span(
             kept and marked, since splitting further only multiplies the cost.
         thin_floor: Words per minute below which the answer counts as thin
             (:func:`_thin_floor`), or ``None`` when nothing can be compared yet.
+        alone: True when ``thin_floor`` is the one for a part with nothing to
+            compare with (see :func:`_judge_unjudged`); the records say so.
 
     Returns:
         Pieces with ``start`` and ``duration`` (seconds) and ``text``, plus
@@ -1515,7 +1619,15 @@ def _transcribe_span(
         first_answer = saved.get("first_answer")
     else:
         result, record, spent_one = _send(
-            audio, span, client, model, want_segments, temp_folder, name, thin_floor
+            audio,
+            span,
+            client,
+            model,
+            want_segments,
+            temp_folder,
+            name,
+            thin_floor,
+            alone=alone,
         )
         tokens = record["output_tokens"]
         span_ms = end_ms - start_ms
@@ -1596,6 +1708,7 @@ def _transcribe_span(
                 name,
                 record,
                 thin_floor,
+                alone,
             )
             if again is not None:
                 result_again, record_again, spent_again = again
@@ -1649,6 +1762,7 @@ def _transcribe_span(
             half,
             False,
             thin_floor,
+            alone,
         )
     ]
     if pieces:
@@ -1686,6 +1800,7 @@ def _send(
     name: str,
     thin_floor: float | None,
     chunking_strategy: str | None = None,
+    alone: bool = False,
 ) -> tuple[Any, dict[str, Any], dict[str, Any]]:
     """Export one part, measure its sound, send it and log the answer.
 
@@ -1699,6 +1814,8 @@ def _send(
         name: The part's name (``"003"``, ``"003a"``).
         thin_floor: Words per minute below which the answer counts as thin.
         chunking_strategy: OpenAI's ``chunking_strategy``, or ``None``.
+        alone: True when ``thin_floor`` is the one for a part with nothing to
+            compare with.
 
     Returns:
         The answer, its record (see :func:`_chunk_record`) and its usage record.
@@ -1724,6 +1841,7 @@ def _send(
         thin_floor,
         sound,
         request_parameters(model, want_segments, chunking_strategy),
+        alone,
     )
     _log_record(record)
     spent = usage.transcription_record(result, model, (end_ms - start_ms) / 1000)
@@ -1740,6 +1858,7 @@ def _auto_chunking_retry(
     name: str,
     first: dict[str, Any],
     thin_floor: float | None,
+    alone: bool = False,
 ) -> tuple[Any, dict[str, Any], dict[str, Any]] | None:
     """Send a thin part once more whole with ``chunking_strategy="auto"``.
 
@@ -1757,6 +1876,8 @@ def _auto_chunking_retry(
         name: The part's name.
         first: The record of the thin answer.
         thin_floor: Words per minute below which an answer counts as thin.
+        alone: True when ``thin_floor`` is the one for a part with nothing to
+            compare with.
 
     Returns:
         The new answer, its record and its usage record; ``None`` when the
@@ -1778,6 +1899,7 @@ def _auto_chunking_retry(
             name,
             thin_floor,
             chunking_strategy="auto",
+            alone=alone,
         )
     except AppError as exc:
         logger.warning(
@@ -2183,6 +2305,13 @@ def _judge_unjudged(
     with far fewer words that still holds sound is split and sent again like
     any other thin chunk, and its pieces in ``groups`` are replaced.
 
+    A chunk with no other to compare with — the only one of a short
+    recording, or one whose others hold too little speech to vote — is held
+    against the rate of slow speech instead
+    (``THIN_ALONE_TYPICAL_WORDS_PER_MINUTE``, at the same share). It needs its
+    ``THIN_MIN_SPEECH_SECONDS`` of speech like any part, but no loudness check:
+    there is no normally answered part to measure loudness against.
+
     Args:
         audio: The whole recording.
         bounds: ``(start_ms, end_ms)`` of each chunk.
@@ -2205,7 +2334,13 @@ def _judge_unjudged(
         others = [
             (at, other) for at, other in enumerate(groups) if at != index and other
         ]
-        floor = _thin_floor([p for _, other in others for p in other])
+        rest = [p for _, other in others for p in other]
+        floor = _thin_floor(rest)
+        # Nothing votes, as opposed to a run whose typical rate is too low to
+        # judge by (silence, music): that one is left alone.
+        alone = not _votes(rest)
+        if alone:
+            floor = THIN_CHUNK_SHARE * THIN_ALONE_TYPICAL_WORDS_PER_MINUTE
         rate = _speech_rate([piece])
         if floor is None or rate >= floor:
             continue
@@ -2225,7 +2360,9 @@ def _judge_unjudged(
             (at for at, other in others if _speech_rate(other) >= floor),
             key=lambda at: abs(at - index),
         )[:2]
-        if not _holds_sound(audio, bounds[index], [bounds[at] for at in normal]):
+        if not alone and not _holds_sound(
+            audio, bounds[index], [bounds[at] for at in normal]
+        ):
             logger.info(
                 "Part %03d has few words (%.0f words/min, floor %.0f) and little "
                 "sound; taken as it is",
@@ -2235,19 +2372,21 @@ def _judge_unjudged(
             )
             continue
         logger.warning(
-            "Part %03d is thin (%.0f words/min of speech, floor %.0f), seen once "
+            "Part %03d is thin (%.0f words/min of speech, floor %.0f%s), seen once "
             "the other parts were back; splitting it; its answer: %s",
             index,
             rate,
             floor,
+            ", with no other part to compare with" if alone else "",
             _excerpt(str(piece["text"])),
         )
+        than = "even slow speech has" if alone else "the rest"
         _report(
             progress_callback,
             status="progress",
             message=(
                 f"Part {index + 1} of {total} came back with far fewer words than "
-                "the rest — sending it again in two halves…"
+                f"{than} — sending it again in two halves…"
             ),
             progress=(total - 1) / total,
         )
@@ -2261,6 +2400,7 @@ def _judge_unjudged(
             want_segments,
             work,
             index,
+            alone,
         )
         start_ms, end_ms = bounds[index]
         checkpoints.save(
@@ -2280,6 +2420,7 @@ def _send_again_in_halves(
     want_segments: bool,
     work: tuple[Path, Path],
     index: int,
+    alone: bool = False,
 ) -> list[dict[str, Any]]:
     """Split a chunk found thin after the fact and transcribe its halves.
 
@@ -2297,6 +2438,8 @@ def _send_again_in_halves(
         want_segments: Whether the model returns per-segment timestamps.
         work: Scratch directory for chunk MP3s, and the checkpoint directory.
         index: The chunk's number in the plan.
+        alone: True when ``floor`` is the one for a chunk with no other to
+            compare with.
 
     Returns:
         The pieces of the halves. If the chunk is too short to split, or a half
@@ -2312,6 +2455,8 @@ def _send_again_in_halves(
         "thin": True,
         "typical_words_per_min": round(floor / THIN_CHUNK_SHARE),
     }
+    if alone:
+        record["alone"] = True
     marked = {**piece, "thin": True, "record": record}
     if span_ms < 2 * MIN_SPLIT_SECONDS * 1000:
         return [marked]
@@ -2329,6 +2474,7 @@ def _send_again_in_halves(
             name,
             record,
             floor,
+            alone,
         )
         if again is not None:
             result_again, record_again, spent_again = again
@@ -2365,7 +2511,15 @@ def _send_again_in_halves(
         )
     try:
         return _transcribe_span(
-            audio, span, client, model, want_segments, work, name, thin_floor=floor
+            audio,
+            span,
+            client,
+            model,
+            want_segments,
+            work,
+            name,
+            thin_floor=floor,
+            alone=alone,
         )
     except Exception:
         logger.exception(

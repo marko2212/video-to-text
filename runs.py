@@ -468,7 +468,8 @@ def run_warnings(spent: dict[str, Any] | None) -> list[Notice]:
             if any.
 
     Returns:
-        Notices: a warning for parts that may have lost speech, a note on what
+        Notices: a note on a part with nothing to compare with that was sent
+        again, a warning for parts that may have lost speech, a note on what
         local Whisper filled in, and a note or warning on the cross-check
         against a local pass.
     """
@@ -476,6 +477,9 @@ def run_warnings(spent: dict[str, Any] | None) -> list[Notice]:
     if not spent:
         return notices
     chunks = spent.get("chunks") or []
+    alone = transcribe.describe_alone(chunks)
+    if alone:
+        notices.append(("info", alone))
     flagged = transcribe.describe_flagged(chunks)
     if flagged:
         notices.append(("warning", flagged))

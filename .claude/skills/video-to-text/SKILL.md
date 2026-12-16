@@ -78,8 +78,17 @@ The answer is one JSON object on standard output; progress goes to standard erro
      there, nothing more", the local model heard no more than OpenAI did (often a stretch
      with little speech: say so, the user can listen to it); without it, the local check
      could not run (a warning says why) or the backend is not installed;
-   - the recording is shorter than five minutes, so it is one part with nothing to compare
-     it with, and the words are few for its length;
+   - the recording is one part (shorter than five minutes), or its other parts are nearly
+     silent, so there is nothing to compare a part with. The app then holds that part
+     against slow speech instead (80 words a minute; under three quarters of it, 60, the
+     part is sent again in two halves, and `notices` says so: "Part 0:00–2:12 had no other
+     part to compare with and came back with 17 words (10 a minute of speech, where even
+     slow speech has about 80), so it was sent again in two halves, which came back with N
+     words."). What it cannot see: a part with under 30 s of speech (a short voice message)
+     is never judged, so few words there are yours to name; and an answer that lost a
+     quarter to a half of its speech can still come back at 64–108 words a minute, where
+     whole answers are too — a part near the bar, or slower than the speaker plainly
+     talks, is worth naming;
    - a part's words per minute are well below the others' without being flagged. The
      guard sends a part again under three quarters of the median of the parts before
      it (the first part: of all the others); it used to take half, and let through two

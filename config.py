@@ -161,6 +161,23 @@ THIN_CHUNK_MIN_MEDIAN_WORDS_PER_MINUTE: float = 40.0
 # were that loud, against 40–80 % in the parts that answered normally.
 THIN_RECHECK_MIN_SOUND_SHARE: float = 0.2
 THIN_RECHECK_LOUD_DB: float = 20.0
+# A part with no other part to compare with — the only part of a short
+# recording, or one whose other parts hold too little speech to vote — is held
+# against this rate instead of a median, with the same share (THIN_CHUNK_SHARE,
+# so the bar is 60 words a minute of speech). It is about the slowest rate a
+# whole answer had: on 2026-12-16, over the 87 one-part runs in both laptops'
+# History (numbers only; most recordings sent through several models, so an
+# answer could be held against the others), the answers that held all or nearly
+# all of their speech were at 82 words/min or more (the slowest, a phone call,
+# at 82–90 through four models), and the three that had lost it all at 0–11 (a
+# 2:17 phone call came back with 17 words, where four models gave 134–147).
+# Answers that had lost a quarter to a half sat at 64–108, among the whole ones:
+# no fixed rate tells those apart, as no share does among several parts. 70
+# would have taken two of them (64 and 68), a sixth under the slowest whole
+# answer. Its 30 s of speech (THIN_MIN_SPEECH_SECONDS) is the only sound check
+# such a part gets: there is no part that answered normally to measure
+# loudness against.
+THIN_ALONE_TYPICAL_WORDS_PER_MINUTE: float = 80.0
 # Words per minute are counted over a part's speech, not its whole length, and a
 # part with less speech than this is not judged at all: a rate over a few
 # seconds says nothing. Measured 2026-11-16 on a 78-minute meeting: the first
