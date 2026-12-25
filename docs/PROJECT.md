@@ -3578,7 +3578,7 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 - [ ] **Local default model** (S). `base` is weak for South Slavic; `large-v3-turbo`
       (1.6 GB) or `medium` would be the honest default — measure CPU time on a real
       meeting first.
-- [ ] **Migrate to `gpt-transcribe` before 2027-02-26** (deprecation + R26, M). WER check
+- [ ] [due 2027-02-26] **Migrate to `gpt-transcribe` before 2027-02-26** (deprecation + R26, M). WER check
       on the fixture and on one real Serbian meeting judged by the owner, then make it the
       default; `languages=["sr","en"]`, a Latin-script `prompt`, an optional keywords
       field for names and jargon. Chunk length stays 5 min until its output cap is known;
@@ -3912,6 +3912,24 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       not listen on loopback only; `ALLOW_LOCAL_FILES=false` makes that explicit.
 
 ---
+
+### Carried over from other documents (2026-12-25)
+
+Collected on 2026-12-25 from the journal, the research documents and the long items above, so that `otvoreno.py` lists them; the details stay where each line points.
+
+- [ ] **Owner:** say what the live sessions of 2026-12-08 (15:22) and 2026-12-15 (two) showed against the list "for him to look at on the next call"; Claude then writes it into the journal (details: "Waiting for the owner", the questions of 2026-12-07).
+- [ ] **Owner:** decide the sentence said to the other side of a call and which meetings are never transcribed live (details: `docs/live-assistant-research-2026-12-04.md` §10 and §12).
+- [ ] **Owner:** the functional specification of the product (asked 2026-12-07, not written): say whether it is wanted and where it goes (recommended: outside this public repository) (details: "Waiting for the owner", the questions of 2026-12-07).
+- [ ] **Owner:** confirm that the session of 2026-11-20 is finished; Claude then removes its worktree and branch `claude/verify-thin-parts-c5a798` (all of it is in `main`, the worktree is clean, checked 2026-12-25) (details: journal 2026-11-20).
+- [ ] Retake the README's three screenshots and `demo.gif`: they still show the sidebar and three tabs, and `scripts/dev/readme-screenshots/demo.py` needs a change first (details: P5, "Rough edges of what was built later on 2026-12-06").
+- [ ] Check that a Claude session opened in a fresh clone, by someone with no personal skill of the same name, lists the repository's own skill (details: journal 2026-11-16 (part 2), "Not checked").
+
+### Recurring checks
+
+| What | How often | Last time | Next time | With |
+|---|---|---|---|---|
+| OpenAI prepaid credit left (it ran out once, on 2026-10-14; $5 lasted about a month then) | not recorded | 2026-10-14 (ran out, topped up) | | OpenAI Billing page; spend: `python C:\Work\tools\openai-potrosnja.py` |
+| Model prices in `config.py` against OpenAI's pricing pages | not recorded | 2026-09-25 | | by hand |
 
 ## 6. Journal
 
