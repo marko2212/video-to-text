@@ -49,7 +49,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import audio
@@ -58,8 +58,6 @@ import db
 import live
 import live_window
 import recordings
-import runs
-import titles
 from config import (
     CLI_ENGINES,
     CLI_LATEST_COUNT,
@@ -100,6 +98,38 @@ from exceptions import AppError, CommandError
 from logger import enable_file_log, get_logger
 
 logger = get_logger(__name__)
+
+
+def _on_first_use(name: str) -> ModuleType:
+    """Return one of the app's modules, loaded only when something of it is used.
+
+    ``live`` is started while someone waits for it to listen, and needs none of
+    what a recording's run needs. Loading that anyway took 1.7 of the 2.3
+    seconds this module took to load, nearly all of it OpenAI's library
+    (measured 2026-12-29).
+
+    Args:
+        name: The module's name.
+
+    Returns:
+        The module; its code runs at the first use of one of its names.
+    """
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.find_spec(name)
+    if spec is None or spec.loader is None:
+        raise ModuleNotFoundError(name=name)
+    spec.loader = importlib.util.LazyLoader(spec.loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# Not at the top with the others: see _on_first_use. Nothing at this module's
+# top level may use them, or they are loaded at once after all.
+runs = _on_first_use("runs")
+titles = _on_first_use("titles")
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -599,7 +629,7 @@ def _title_setting(choice: bool | None) -> tuple[str, str]:
     return mode, model
 
 
-def _progress() -> runs.ProgressCallback:
+def _progress() -> "runs.ProgressCallback":
     """Return a progress hook that writes each new message once."""
     last: list[str] = []
 

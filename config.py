@@ -707,6 +707,18 @@ LIVE_MARK_MAX_CHARS: int = 200
 # asked waits up to LIVE_PAUSE_WAIT_SECONDS for the session to say so.
 LIVE_PARAGRAPH_FILENAME: str = "paragraph"
 LIVE_PARAGRAPH_TAKEN_FILENAME: str = "paragraph.taken"
+# The small window of a session holds the first of these locked for as long as
+# its process lives, shown or hidden; the second is made by whoever wants a
+# hidden window back on the screen (the Live tab's button), and the window
+# takes it at its next look. Each carries the session's process id: a window
+# that still stands over a session that has ended neither answers for the
+# next session's window nor takes what was asked of it.
+LIVE_WINDOW_LOCK_FILENAME: str = "window-{}.lock"
+LIVE_WINDOW_SHOW_FILENAME: str = "window-{}.show"
+# What stands in those two names in place of a session's process id for the
+# window that stands with the app: it comes up with the page, offers Start
+# while no session runs and shows every session that does (2026-12-29).
+LIVE_WINDOW_STANDING: str = "app"
 LIVE_STATUS_INTERVAL_SECONDS: float = 1.0
 # How loud each device is, for whoever shows it (the Live tab, the small
 # window, the sound test): the loudest tenth of a second since the last look,
@@ -769,6 +781,10 @@ LIVE_PAGE_TEXT_HEIGHT: int = 420
 # LIVE_WINDOW_WORDS characters of the newest speech are shown, so that a
 # session that hears nothing is noticed.
 LIVE_WINDOW_REFRESH_MS: int = 1000
+# While a session is being started, connects, or finishes after Stop, the
+# window looks this often instead: what it waits for is then seen within a
+# quarter of a second, not within a whole one.
+LIVE_WINDOW_QUICK_REFRESH_MS: int = 250
 LIVE_WINDOW_START_SECONDS: float = 30.0
 LIVE_WINDOW_END_SECONDS: float = 8.0
 LIVE_WINDOW_WORDS: int = 64
@@ -776,13 +792,14 @@ LIVE_WINDOW_MARGIN: int = 24
 # How long a button of the window says what it has just done ("Copied",
 # "Marked") before it shows its name again.
 LIVE_WINDOW_DONE_SECONDS: float = 2.0
-# The window's part that opens ("Transcript ∨"): the whole transcript, this
-# many lines of it at a time. It is as wide as the window's row until it is
-# pulled wider (the owner, 2026-12-08: "when it first comes up, the width
+# The window's part that opens (the arrow in its row): the whole transcript,
+# this many lines of it at a time. It is as wide as the window's row until it
+# is pulled wider (the owner, 2026-12-08: "when it first comes up, the width
 # equal to the row's"; 84 characters wide before that).
 LIVE_WINDOW_TEXT_LINES: int = 16
 # Open, the window is pulled larger and smaller with the mouse (and comes
-# back that size); never to fewer lines of the transcript than this.
+# back that high; as wide as its row again, since 2026-12-28); never to
+# fewer lines of the transcript than this.
 LIVE_WINDOW_TEXT_LEAST_LINES: int = 4
 # How much of the window is its own colour, the rest being what is under it:
 # a little see-through (the owner, 2026-12-07), and still easy to read.
@@ -801,6 +818,9 @@ LIVE_WINDOW_INPUT_POLL_MS: int = 50
 # never has the keyboard, so a click elsewhere does not reach it to close it.
 LIVE_WINDOW_HINT_MS: int = 600
 LIVE_WINDOW_MENU_AWAY_SECONDS: float = 0.8
+# The window that stands with the app: how many of the last live sessions its
+# arrow lists while no session runs.
+LIVE_WINDOW_PAST_SESSIONS: int = 8
 
 # A switch chosen in Settings on the page is kept in the history database
 # (db.get_preferences) as one of these two words, and comes before what `.env`

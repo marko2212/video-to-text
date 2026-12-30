@@ -55,7 +55,7 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 | `runs.py` | **One run, from a prepared recording to a saved history row** — on-screen context, the engine, the AI title, the cost, the row, then the discard of the saved parts — shared by the page and the command line; its results are left in a sink, one at a time (§3 Command line). Also the pre-run cost estimate and where a transcript goes beside its recording. Streamlit-free |
 | `cli.py` | **The command line** (`transcribe`, `estimate`, `latest`, `pending`, `history`, `rename`, `live`): arguments in, one JSON object out, progress on stderr; it checks what was asked and calls `runs.run` (or `live.run`). For `live` also: a session started apart (`--detach`), waited for (`--wait`), the test of the sound (`--check`), and the small window opened beside the session |
 | `live.py` | **The live transcript**, Streamlit-free: the pause detector (turns of speech by loudness, and whose each turn is: the microphone's or the speakers'), what a session starts with (`chosen_settings`: the page's Settings, `.env`, the app's own), the capture of speakers and microphone (WASAPI loopback, the optional `live` extra) and a recording played at real speed, the session with OpenAI's live model over a WebSocket, the transcript writer (paragraphs in the order spoken), the lock, status and stop files another process sees a session through, `run()` (which also ends a session after its quiet minutes), starting a session as its own process (`start_detached`, for the page and for `live --detach`) and reading that process's answer, the test of the sound (`check_sound`, and `check_process` for the page), and its History row (§3 Live transcript) |
-| `live_window.py` | **The small window of a running live session**: a process of its own that reads the session's status once a second and shows one short row (a dot, the time, how loud the sides are, Copy all, Transcript ∨, pause, stop, three dots and ✕, all at the right; a menu at the dots or at a click with the right button), with the whole transcript under it once opened, as wide as the row until pulled wider (then growing to the left); on top of other windows, left out of screen capture, never taking the keyboard. `view()` decides what is shown from a status and is what the tests look at (`brief` and `shows_line` say what of it the row carries); Tk from the standard library, Streamlit-free (§3 Live transcript) |
+| `live_window.py` | **The small window of a running live session**: a process of its own that reads the session's status once a second and shows one short row (three dots, a dot, the time, how loud the sides are, Copy all, an arrow, pause, stop and ✕, all at the right; a menu at the dots or at a click with the right button), with the whole transcript under it once the arrow is clicked, as wide as the row (pulled wider it grows to the left for that session; the next time only its height comes back); on top of other windows, left out of screen capture, never taking the keyboard. `show(pid)` brings a session's window back from another process (the Live tab's button): a window that lives holds a lock and is asked through a file, a missing one is started; since 2026-12-29 one such window **stands with the app** (`--stay`, `stand()`, `with_the_app()`): the row with Start while nothing runs (`ready()`), every session shown in it, the last live sessions of History under its arrow; `view()` decides what is shown from a status and is what the tests look at (`brief` and `shows_line` say what of it the row carries); Tk from the standard library, Streamlit-free (§3 Live transcript) |
 | `ask.py` | One chat request that answers a question from a transcript as it stands (the Live tab's question box); returns the text and a usage record. Streamlit-free |
 | `config.py` | **Pydantic Settings + every constant** (single source of truth): formats, models, paths, limits |
 | `audio.py` | ffmpeg helpers: `save_uploaded_file`, `to_wav` (mono 16 kHz), `to_preview` (small MP3 for the player) — UI-agnostic |
@@ -2164,8 +2164,8 @@ log of that night). What follows is why it is the way it is.
   lines for the sound a little further from each other, a little; add three
   upright dots as settings, a click on which gives what a right click anywhere on
   this row gives; and when it first comes up, let the width of the palette be the
-  width of the row")*. **The dots** (`BUTTON_MENU`, between Stop and ✕, flat as ✕
-  is and lighter under the mouse): a right click is found only by whoever thinks
+  width of the row")*. **The dots** (`BUTTON_MENU`, between Stop and ✕ until 2026-12-28 and at the
+  row's left end since, see below; flat as ✕ is and lighter under the mouse): a right click is found only by whoever thinks
   of it. From them the menu drops under the button with its right side in line
   with the button's (`popup_under`), as a menu does anywhere, not under the mouse
   as at a right click; the mouse resting on the dots has not left the menu
@@ -2181,8 +2181,212 @@ log of that night). What follows is why it is the way it is.
   sign in the middle, so it moves by two). **The width**: opened for the first
   time (nothing kept in `live_window_size`, or after Reset) the window is as wide
   as its row and grows only down; `LIVE_WINDOW_TEXT_CHARACTERS` (84 characters,
-  about 800 pixels) is gone. Pulled wider it comes back that wide and grows to
-  the left as before. The row is 549 pixels here with the dots (527 before).
+  about 800 pixels) is gone. Pulled wider it came back that wide and grew to
+  the left as before (until 2026-12-28: only the height comes back now, see
+  below). The row is 549 pixels here with the dots (527 before).
+  **As wide as its row every time; one large arrow in place of "Transcript ∨";
+  the dots at the row's left end** *(2026-12-28 18:10, the work laptop, with a
+  picture of a window about 180 pixels wider than its row: "it still opens wider
+  than we said it should; the window is to be as wide as these tools take, I want
+  no empty room over that"; "this Transcript button is somehow too large, I would
+  put only one large arrow that shows whether something is folded or spread"; and
+  of the dots, "somehow between stop and x")*. **The width.** What was found: a
+  size is kept on that laptop (`live_window_size` = 427,290; 427 is exactly the
+  width the row had, so it was once pulled to its narrowest), and a kept size
+  counted as "pulled by hand", for which the fix of 2026-12-15 (follow the row
+  in and out) did not apply. Tried on made-up data with the code as it was: the
+  transcript opens while the row still says "Live transcript" (507 wide), the
+  kept 427 is lifted to that, and the window stays 507 when the row shrinks to a
+  time (427): 80 empty pixels. His picture shows about 160 (a window of about
+  590 over the same row), which a kept 427 does not give: the kept width was
+  probably larger when the picture was taken, and then the window came back that
+  wide as it was built to ("pulled wider it comes back that wide"). Only the
+  value of now is kept, so which of the two it was cannot be told; the change
+  closes both. The fix of 2026-12-15 was
+  tried only with nothing kept. Now a kept width is never taken back (`sized`
+  takes the kept height and the row's width): every session, and every opening,
+  starts as wide as the row. Pulled wider with the mouse it stays that wide for
+  the session (`_wide_by_hand`, in memory only; shut and opened again it is that
+  wide again), pulled back to the row's width it follows the row again, and
+  `_refit` sets the width to the larger of the row and the pulled width whichever
+  way the row went, so a row that was wide for a moment leaves nothing behind.
+  The kept value keeps its form ("width,height"), so an old row still reads; its
+  width is written and not read. Not chosen: keeping the pulled width for later
+  sessions and only mending the lift. It is what he asked against twice ("always,
+  when I first open it, like on the right", 2026-12-15), and the kept 427 would
+  still have left 45 empty pixels beside today's row of 382. **The arrow.**
+  `BUTTON_OPEN` and `BUTTON_SHUT` are now names ("Open the transcript", "Shut the
+  transcript": the hint over the button), and their faces are ∨ and ∧ alone. An
+  arrow alone in its button is drawn large and in the middle
+  (`_ARROW_ALONE_WIDE` 1.4 of a sign's height, 14 by 7 pixels here, where the
+  arrow after the word was 6 by 3); the button is as wide as Pause (4
+  characters, 12 before). The small arrow beside words (`beside`) is still in the
+  code and nothing uses it: kept until he has seen the large one in a call and
+  says it stays (§5). **The dots** went from between Stop and ✕ to the row's left
+  end, before the dot: a click meant for them that slips landed on the button
+  that ends the session or on the one that takes the window away; beside the
+  time a slip only takes hold of the window. The menu drops from them with the
+  left sides in line (`popup_under`; right sides before). His sentence about the
+  dots was dictated and can be read two ways; this is the reading taken, said to
+  him as such. The row reads ⋮ ● 1:05 ▬ Copy all · ∨ · ⏸ · ■ · ✕ and is 382 by 38
+  pixels on the work laptop (427 with "Transcript ∨": the word took 45).
+  **✕, asked the same day ("I practically lose that window"):** nothing
+  changed. On that laptop Windows takes `Ctrl+Shift+Space`
+  (checked: `Shortcut.start()` returns True, no other shortcut is kept), so ✕
+  hides the window and the shortcut shows it again; the hint that says so comes
+  only when the mouse rests on ✕, and he had not met it. What to do about that
+  was his choice: the next day he took the button on the Live tab (below).
+  **A larger button for the arrow; the window asked back from the Live tab**
+  *(2026-12-29 04:00, the work laptop: "enlarge the button that folds the
+  transcript"; "add the Show the small window button on the Live tab")*.
+  **The arrow's button** is twice as wide as Pause (`small_buttons`: 8
+  characters, 4 for a day), and its arrow larger with it (`_ARROW_ALONE_*`:
+  1.7 of a sign's height wide, 0.8 high; 17 by 8 pixels here): it is the one
+  reached for most in a call. The row is 406 by 38 pixels here (382 the day
+  before, 427 with the word). **Show the small window**, the third button of
+  the running session's row on the Live tab (`live_show_window`), calls
+  `live_window.show(pid)` with the process id the session's status names.
+  *A window that lives is asked; where none lives, one is started.* Each
+  window holds `window-<pid>.lock` in the session's state folder for as long
+  as its process lives, shown or hidden (`live.hold_window`,
+  `live.window_is_up`), the way a session holds `session.lock`. The page
+  writes `window-<pid>.show` (`live.request_window`); the window takes it at
+  its next look, within a second, and shows itself if it was hidden
+  (`_asked_back`, `live.window_asked`). No window (closed with ✕ where no
+  shortcut is set, switched off in Settings, its process gone): `start(pid)`
+  opens one for that session. *Why the lock, and not a request with a wait
+  for an answer:* the page then knows at once which of the two to do, and a
+  window that is busy for a moment is not taken for a missing one. *Why the
+  process id in the names:* a window that still stands over a session that
+  ended by itself must neither answer for the next session's window nor take
+  what was asked of it. *One window however often the button is pressed:* a
+  new window is on the screen 3.4 s after it was started here (it holds its
+  file after 2.0 s), and a second press in that time started a second one.
+  `main` therefore takes the lock before it builds anything, and a process
+  that finds it held asks the first to show and leaves. A session's start
+  removes what earlier windows left in the folder, but not its own window's
+  files (the window may be up before the session clears). The hint over ✕
+  now says "Hide · Ctrl+Shift+Space or the Live tab shows it again". ✕
+  itself does what it did. Not built: a way to tell on the page whether the
+  window is hidden (the button is always there and does nothing to a window
+  that is in sight), and the same from the command line.
+  **A live session's process loads only what a live session needs**
+  *(2026-12-29 08:09, the work laptop; the owner: "speed up the session's
+  start … better only when you need it").* Whoever presses Start, in the
+  window or on the page, waits for a new process (`cli.py live`), and that
+  process loaded everything a recording's run needs: `runs` and `titles`, and
+  through them OpenAI's library (578 modules), `transcribe`, `vision` and
+  `pydub`. A live session uses none of it before its end (the title). In
+  `cli.py` those two modules are now loaded at the first use of one of their
+  names (`_on_first_use`, the standard library's `LazyLoader`); every call
+  site reads as before. Measured in a process of its own, from its start to
+  the moment it would connect, four runs each, twice: 5.4 to 6.8 s before,
+  2.0 to 2.7 s after. *Why this way and not `import` inside each function:*
+  `runs` is used in eight functions of `cli.py`, and one forgotten place
+  would bring the whole wait back unnoticed. *What keeps it:* nothing at the
+  top level of `cli.py` may use `runs` or `titles` (an annotation there is
+  written as a string), and a test starts a process, imports `cli` and fails
+  if `openai`, `transcribe`, `vision` or `pydub` came with it
+  (`test_a_live_session_does_not_load_what_only_a_recording_needs`). *What
+  it does not touch:* the page (it loads everything anyway), `live
+  --from-file` (it asks `runs` what kind of file it was given, so a trial on
+  a recording waits as before), and the rest of the wait, which is the
+  connection to OpenAI, 1.0 to 1.3 s (journal 2026-12-29).
+  **The window stands with the app: Start in Stop's place, back to that row
+  after the end, the last sessions under the arrow** *(2026-12-29 04:33, the
+  work laptop. His question of 2026-12-28: "once I start this program, this
+  tool appears at once, only it does not start the live transcript, it lets me
+  start it", "perhaps I could briefly see some earlier sessions", "in the end
+  I would not have to go into the browser"; the recommended first step of §5
+  was put to him, and he: "do this")*.
+  **What it is.** One more process of the same window, `live_window.py
+  --stay`. The page opens it once for each start of the app
+  (`app._live_window_with_the_app`, kept by `st.cache_resource`, calls
+  `live_window.with_the_app()`), on Windows only (a session's sound capture is
+  Windows' own), unless **Open the small window when the app starts** in the
+  Live tab's Settings box is switched off (`live_window_stay`, on unless
+  "off" is stored; switched on there, the window comes up at once).
+  **The same row, not another one.** While nothing runs the row says "Ready"
+  where the time is (five letters, as "12:34" has, so the row is 406 pixels
+  wide here either way) and has a soft green **Start** where the red square
+  is; Pause and Copy all are drawn faint, the arrow can be pressed.
+  *Why not a shorter row with Start alone:* nothing in the row is to move
+  when its state changes (his rule of 2026-12-07, "not that I chase it"), and
+  this way the arrow, Start and ✕ are where the arrow, Stop and ✕ will be. He
+  was asked and keeps it so (05:25: "keep the whole row").
+  **Start** does what Start on the Live tab does (`live_window.start_session`
+  → `live.start_process` with `live.chosen_settings()`: languages, names,
+  delay, who speaks, quiet minutes, the pause; the microphone is listened to,
+  since the page's box for it holds for the page only). The start waits until
+  the session is up, so it runs in a thread that touches nothing of Tk and
+  leaves its answer in a queue; the row says "Starting…" under itself
+  meanwhile, and, when nothing started, why, with Start to press again. The
+  key is `.env`'s: one typed only into the page's Settings tab lives in that
+  browser tab and is not known to the window, which then says that a key is
+  needed.
+  **It shows every session, whoever started it** (itself, the page, a
+  command, an agent): at each look it turns to a session that holds the lock
+  (`_look_standing`, `_attach`), and the transcript opens under the row where
+  it was left open (`live_window_open`).
+  **Open stays open, shut stays shut** *(05:25, after his first try: "when
+  the transcript is open and I stop the session it folds by itself. If it
+  is open, let it always be open; if it is shut, let it stay shut")*. One
+  kept choice for every state: the window comes up as it was left, with
+  the app too (the last sessions are then under the row), and opening or
+  shutting while nothing runs is kept as well. For an hour it came up as
+  the row alone and shut itself at a session's end.
+  **At the end Start is there at once** (`_go_idle`; 05:25: after Stop "it
+  takes long before a new session can be started"). The row says "Ready"
+  with Start in the same look that sees the end, and how the session ended
+  is said in the line under the row (`ended_line`: "Ended · 1:07 · 4
+  paragraphs · ≈ $0.01") for `LIVE_WINDOW_END_SECONDS` (8 s), for longer
+  while the mouse is on the window; an end that is news (it ended by
+  itself, it failed; in red when it failed) stays until Start, ✕ or the
+  shortcut. Open, the window keeps the transcript of the session that was
+  just over under the row (`ended_session`: read from its file, since
+  History gets its row a moment later; shown from its end, with
+  "‹ Last sessions" above it), and Copy all copies it. *What it was for
+  an hour:* the end stood in the row for 8 s with "Close" in Start's
+  place, and Start came only after that.
+  **The row keeps its width from the press on Start to the end:** while a
+  session connects it says "0:00" in the time's place (`TITLE_CONNECTING`;
+  "Live transcript" until then, which made the window 486 pixels wide for
+  those seconds and 406 after: "for a moment the panel is somehow wider, I
+  do not know what for"), and at the end "Ready" ("Ended · 1:07" made it
+  462). That it connects, and how it ended, is in the line under the row.
+  **Looks every quarter of a second while something is waited for**
+  (`_look_after`, `LIVE_WINDOW_QUICK_REFRESH_MS`: a start on its way, a
+  session that connects, the last words after Stop), once a second
+  otherwise: his "why does it take so long to start a session". What the
+  start itself takes is in the journal of 2026-12-29 (about 3 s before the
+  session's process has even started to connect, 1.9 s of it imports).
+  **One window, not two.** The standing window holds `window-app.lock`
+  (`config.LIVE_WINDOW_STANDING`; the same four functions of `live.py`, with
+  `None` for a session). While it lives, `live_window.start()`, which a
+  session calls for its own window, asks it back on the screen and opens
+  nothing; `show(pid)` from the Live tab does the same; a session's own
+  window that is already up when the standing one comes leaves at its next
+  look; a second `--stay` leaves and asks the first. A session's start does
+  not clear the standing window's files.
+  **It is not tied to the app's process** (as a session is not): it stays
+  when the app is stopped, Start in it works without the page, and the next
+  start of the app asks it back on the screen. ✕ hides it whenever the
+  shortcut can show it again (also while nothing runs); its menu has both
+  **Hide the window** and **Close the window**; **Show the small window** is
+  now on the Live tab's start form too (`live_show_window_idle`), and opens
+  a closed one again.
+  **The last sessions under the arrow**, while nothing runs:
+  `live.past_sessions(8)`, the History rows whose model is the live one,
+  newest first, a line each ("29 Dec 04:12 · 23 min · the title",
+  `past_line`). A click on a line opens that session's text under the row
+  (`live.past_text`), with "‹ Last sessions" above it as the way back, and
+  Copy all then copies it. History is only read.
+  **Not built in this step:** the settings themselves in the window (they
+  stay on the Live tab), the sound test, the questions about a transcript,
+  a shortcut on the Desktop that opens the window without the app (one
+  line, `pythonw live_window.py --stay`), an icon in the tray, and the page
+  without the browser (§5: not in a window of Edge, which this app cannot
+  keep out of screen captures; in a window of its own, to be tried).
   **The shortcut** (`hotkey.py`: read and written as text, no Windows in it;
   `live_window.Shortcut`: `RegisterHotKey` in a thread of its own, which only counts
   the presses): `Ctrl+Shift+Space` unless Settings names another or none. Not
@@ -2807,14 +3011,20 @@ log of that night). What follows is why it is the way it is.
   (`Ctrl+Shift+Space` unless Settings names another), and its absence from
   screenshots and screen sharing is a switch in the Live tab's Settings box.
   Since that evening (22:23, 23:17 and 23:50) the window is one short row with
-  everything at the right (the dot, for how long, two thin bars, **Copy all**,
-  **Transcript ∨**, drawn signs for pause and stop, three dots, ✕), grey, a little
-  see-through, with round corners and round buttons; the transcript drops down
-  under the row, as wide as the row until it is pulled wider (then growing to the
-  left), so that the row's buttons and ✕ stay where they are, with a thin
-  scrollbar with a round thumb; the opened window
+  everything at the right (three dots, the dot, for how long, two thin bars,
+  **Copy all**, one large arrow, drawn signs for pause and stop, ✕; the arrow in
+  place of "Transcript ∨" and the dots at the left end since 2026-12-28), grey, a
+  little see-through, with round corners and round buttons; the transcript drops
+  down under the row, as wide as the row every time (pulled wider it grows to the
+  left and stays so for that session), so that the row's buttons and ✕ stay where
+  they are, with a thin scrollbar with a round thumb; the opened window
   is pulled larger or smaller with the mouse by any side or corner and comes back
-  that size; the three dots, or a click with the right button on the row, open a menu (out of
+  that high; the arrow's button is twice as wide as Pause since 2026-12-29, and
+  **Show the small window** on the Live tab brings back a window that was
+  hidden or closed; since 2026-12-29 the window also stands with the app,
+  as the same row with Start in Stop's place, shows every session, goes
+  back to that row after the end and lists the last sessions under its
+  arrow (§3, "The window stands with the app…"); the three dots, or a click with the right button on the row, open a menu (out of
   screenshots, the Mark button, hide, size and place), and the mouse resting on ✕
   says which shortcut shows the window again.
 - **Settings on a tab of their own** *(2026-12-06)*: Transcribe, Live, History,
@@ -3025,6 +3235,78 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 ### Waiting for the owner
 **Next step: the owner tries the live checks below** (the app is in daily use since
 2026-10-05, and the one-day cleanup is verified).
+- [ ] **Owner:** [from 2026-12-28] **the small window's row of 2026-12-28 and
+      2026-12-29, in a real session** (§3, "As wide as its row every time…" and "A
+      larger button for the arrow; the window asked back from the Live tab"; not
+      committed until he says): does the window come up exactly as wide as its
+      row; does the arrow's button suit him at twice Pause's width (once the arrow
+      stays, the small arrow beside words, `beside` and its test, goes from the
+      code); are the three dots right at the row's left end, or did he mean
+      another place (his sentence could be read two ways); **Show the small
+      window** on the Live tab after ✕, with a real mouse.
+- [ ] **Owner:** [from 2026-12-29] **the window that stands with the app, in
+      real use** (§3, "The window stands with the app…"; step 1 of the item
+      below, built on his "do this", not committed until he says). After a
+      restart of his app: does the row with Start come up with it; Start in
+      it, in a real call (his key, his sound); does it go back to the row a
+      few seconds after Stop; the last sessions under the arrow, a click on
+      one, Copy all; ✕ and the shortcut while nothing runs. He tried it at
+      05:25 and had it changed (Start at once after the end, open stays
+      open, the row's width; the whole row stays): those are to be tried
+      again. His to say: whether the window should stay when the app is
+      stopped (it does today).
+- [ ] **Owner:** [from 2026-12-29] **a session's start: try the shorter
+      one, and say whether to go on** (§3, "A live session's process loads
+      only what a live session needs"; done at 08:09 on his "speed up the
+      session's start", journal 2026-12-29). His next Start already has it,
+      with no restart: each session is a new process. Measured here: 2.4 to
+      3.6 s from the process's start to listening, where it was 6.6 to 7.7
+      s. Two further steps,
+      offered and not built: (1) **a process kept ready**: while the window
+      stands and nothing runs, one session process has its code loaded and
+      waits for Start, so a start is the connection alone, about 1.3 s; the
+      price is one more idle process (about 45 MB) and code for its
+      lifetime (it must end with the window, and take the settings at Start,
+      not when it was made); (2) **the window before the page at the app's
+      start**: today it comes when the page first runs, after Streamlit (2.5
+      s) and the page's own modules (4 s) are loaded and the browser has
+      opened; a launcher that opens the window first would show it after
+      about 2.5 s (`scripts/run.bat` and the Desktop shortcut would start
+      that launcher instead of `streamlit run app.py`).
+- [ ] **Owner:** [from 2026-12-29] **say when to commit and push; the personal
+      laptop is to be brought in line then.** Read over SSH on 2026-12-29 04:05,
+      nothing changed there: its checkout is clean (no uncommitted fix of the
+      window's width, no stash), it never pulled `d258624` and `d4800f9` (the fix
+      of 2026-12-15, so its window still opens too wide; `live_window_size` =
+      549,489 is kept there), and it holds `c045249` of 2026-12-25 ("docs: open
+      items and recurring checks carried into Next steps", `docs/PROJECT.md` +19
+      −1: two sections at the end of §5 and a `[due …]` on one item), which is on
+      neither GitHub nor the work laptop. A dry run on copies says it merges with
+      `origin/main`, with `50976f3` and with the text of 2026-12-29 without a
+      conflict. Recommended order: on the personal laptop `git pull --rebase` and
+      push of `c045249`; then here commit, `pull --rebase`, push; then pull there.
+- [ ] **Owner:** [from 2026-12-28] **the window as the front of the app** (his
+      question: the window comes up with the program and offers to start a
+      session, perhaps with the last sessions in it; in the end no browser at
+      all; "for now I would run both, what do you think"). *Step 1 is built*
+      (2026-12-29, on his "do this"; the item above): the window starts with
+      the app, stands as one row with Start, starts a session the way the page
+      does and goes back to that row after Stop, with the last live sessions
+      under the arrow. Still recommended, nothing built, his to say whether
+      and when: *not* the whole page again in Tk (upload, the queue, History,
+      Settings: every part would exist twice for as long as both run, and
+      every change would be made twice). For "no browser": his question of
+      05:25, whether the page in a window without the browser's bars could
+      be "invisible, as this Python code can be", has the answer no for a
+      window of Edge (`--app=`, recommended on 2026-12-28 and withdrawn):
+      Windows lets a process keep only its own windows out of screen
+      captures (`SetWindowDisplayAffinity`), and the same holds for staying
+      on top without taking the keyboard. To be tried instead, on his word:
+      the page inside a window that is this app's own (a web view,
+      `pywebview` over WebView2), which can be kept out of captures the way
+      the small window is; whether the page's picture inside it is left
+      out too is the first thing the trial has to show. The small window
+      stays what is in sight during a call either way.
 - [ ] **Questions of 2026-12-07 (his message of 11:09, after the first whole meeting
       on the live transcript), answered with a recommendation each; 1, 3, 4 and 5
       built the same day on his "da, kreni" of 12:03** (in his checkout at 12:36; §3,
@@ -3997,6 +4279,334 @@ Collected on 2026-12-25 from the journal, the research documents and the long it
 | Model prices in `config.py` against OpenAI's pricing pages | not recorded | 2026-09-25 | | by hand |
 
 ## 6. Journal
+
+### 2026-12-29 — A session's start, from about 7 seconds to about 3: its process no longer loads what only a recording needs
+
+*Work laptop, 08:09 to 08:27.* The owner, with a picture of the row saying
+"Starting…": "speed up the session's start. Can you load that library you do not
+need … later, or better only when you need it. Wait, which one? I wait long when
+the app is already on and I press Start for the live transcript … and when I start
+the app for the first time, though that matters less. Though that too. Think about
+it."
+
+- **Where the wait was, measured** (scratch folders, his real key read by the app
+  itself and never shown, silence in place of the computer's sound, so nothing of
+  his was heard): a start is a new process, and from its start to listening took
+  6.6 to 7.7 s. Of that the connection to OpenAI is 1.0 to 1.3 s (the socket 0.8 to
+  1.0 s, OpenAI's confirmation 0.2 to 0.3 s), opening the sound devices 0.1 s, and
+  all the rest is Python loading code: about 5 s, most of it for `runs` and
+  `titles`, which bring OpenAI's library (578 modules), `transcribe`, `vision`
+  and `pydub`. Each file costs about 2 ms to open on this laptop (1,045 files in
+  2.3 s in a profile), which is why the count of files is what matters; the cause
+  of that price was not looked into (an antivirus that reads each file as it is
+  opened would look like this).
+- **Done** (§3, "A live session's process loads only what a live session needs"):
+  `cli.py` loads `runs` and `titles` at the first use (`_on_first_use`). The same
+  measurement after: listening after 2.4 to 3.6 s (four runs each: 7.74, 6.55,
+  7.20, 6.58 s before; 3.16, 3.58, 2.43, 3.39 s after). `cli.py live --status`,
+  which only starts and answers: 2.0 to 2.3 s before, 0.8 to 1.3 s after. It holds
+  for Start in the window, Start on the page and the command line alike, and
+  needs no restart of his app: every session is a new process.
+- **What is left of the wait:** Python itself 0.3 to 0.5 s, the code a live session
+  does need about 1.5 s (settings through `pydantic`, `websockets`, the standard
+  library; 382 modules where there were 1,170), the connection 1.0 to 1.3 s.
+- **His other question, the app's own start, measured and not changed:** Streamlit
+  loads in 2.5 to 2.7 s, the page's own modules in 3.9 to 4.1 s more (944 modules:
+  the page does need them), then the browser opens and the page runs; only then is
+  the small window asked for, and its own process needs 2.2 to 2.3 s. Two steps
+  are offered in §5 (a session process kept ready; the window before the page).
+- **Seen on the way, not changed:** after Stop the session's process is gone 1.3
+  to 1.7 s later, and 1.0 s of that is the wait for OpenAI to answer the closing
+  of the socket (`LIVE_CLOSE_TIMEOUT_SECONDS`), which it did not do once in seven
+  tries. `live --from-file` still loads `runs` at once (it asks it what kind of
+  file it was given), so trials on a recording are not sooner.
+- **Tests:** 916 with ffmpeg, one new (a process that imports `cli` must not have
+  loaded `openai`, `transcribe`, `vision` or `pydub`; what was left out is there at
+  the first use). The whole suite, run while the measurements above loaded the
+  machine: 915 passed and the known slow page test
+  (`test_start_passes_the_settings_and_the_running_session_is_shown`, 3 s limit)
+  timed out; its file alone right after: 56 passed. `ruff check` and `ruff format
+  --check` clean. Not run: the tests without ffmpeg (before a push).
+- **Not tried:** his own Start after the change (window or page). Nothing is
+  committed; `cli.py` and `tests/test_cli.py` join the uncommitted files of the
+  entries below.
+
+### 2026-12-29 — The standing window after his first try: Start at once after the end, open stays open, a row that keeps its width
+
+*Work laptop, 05:25 to 05:34.* The owner tried the window of the entry below in
+his own app and wrote: "keep the whole row"; after Stop "it takes long before a new
+session can be started, should that be shorter"; "why does it take so long to start
+a session"; while the mouse is on it "it will not stop, although I ended the
+session"; "when I start a session, only for a moment it shows Live transcript and
+the panel is somehow wider, then it goes back to the usual narrower one, I do not
+know what for"; "when the transcript is open and I stop the session it folds by
+itself: if it is open, let it always be open, and if it is shut, let it stay shut";
+and, of running the window and the web page side by side, whether a page in a
+window without the browser's bars could be "invisible, as this Python code can be".
+
+- **Decided by him:** the whole row stays while nothing runs (§3).
+- **Start at once after the end** (§3, "The window stands with the app…", rewritten
+  there): the row with Start is back in the same look that sees the end; how the
+  session ended is said under the row ("Ended · 1:07 · 4 paragraphs · ≈ $0.01") for
+  8 s, for longer while the mouse is on the window; an end that is news stays until
+  Start, ✕ or the shortcut. Before, Start came back only after those 8 s, and "Close"
+  stood in its place meanwhile.
+- **Open stays open, shut stays shut:** one kept choice (`live_window_open`) for
+  every state. The window comes up as it was left, also with the app; opening or
+  shutting while nothing runs is kept too; a session's end shuts nothing: the
+  transcript of that session stays under the row (read from its file, shown from
+  its end, "‹ Last sessions" above it), and Copy all copies it.
+- **The row keeps its width while a session connects:** it says "0:00" where it said
+  "Live transcript" (`TITLE_CONNECTING`, `brief`); that it connects is in the line
+  under the row. 406 pixels in every state now (486 while connecting and 462 at the
+  end before). A session's own window (where this one is switched off) says "0:00"
+  too.
+- **Why a start takes seconds, measured** (scratch folders, no session started): the
+  session is a new process, and `cli.py live --status`, which does nothing but start
+  and answer, takes 2.9 to 4.2 s here; `import cli` alone 1.87 s, of which OpenAI's
+  library 1.12 s (a live session uses it only at its end, for the title) and
+  `audio` 0.36 s. After that come the sound devices and the connection to OpenAI
+  (not measured: that needs a real session). On top of it the window looked only
+  once a second: it now looks every 250 ms while a start is on its way, a session
+  connects or the last words are finished (`LIVE_WINDOW_QUICK_REFRESH_MS`,
+  `_look_after`). Loading OpenAI's library only when it is needed would take about
+  a second off every start: not done, §5. *(Done at 08:09 the same day, entry
+  above. Measured there in a process of its own it was worth over 3 s, not one:
+  the numbers of this bullet were taken with the files fresh in memory.)*
+- **Answered, nothing built:** a window of Edge (`--app=`) cannot be kept out of
+  screen captures or on top by this app, because Windows lets a process do that
+  only to its own windows (`SetWindowDisplayAffinity`); the recommendation of
+  2026-12-28 to try that first is withdrawn (§5, rewritten). What can be tried
+  instead: the page inside a window of this app's own (a web view, `pywebview`
+  over WebView2), which is ours to keep out of captures; whether the page's
+  picture inside it is left out as well has to be seen in a trial.
+- **Tried on a made-up session** (`try_window.py --stay`, left open and left shut,
+  his kept size 427,290): 406 pixels wide in every picture; left open, 406 by 290
+  from the first picture to the last, the ended session's text under the row with
+  its last paragraph in sight; left shut, one row throughout (a second line only
+  for "Starting…", "Connecting to OpenAI…" and the end's words). Start was back
+  11.9 s after the press that started the session, in the same look that saw its
+  end; the words went 8 s later.
+- **Tests:** 915 pass with ffmpeg (one more than an hour before: the window looks sooner while something is waited for; the test of a session shown in the standing window is rewritten for Start at once, the kept open state and the end's words; `ended_line` and "0:00" while connecting are in the tests of what the row says). `ruff check` and `ruff format --check` clean.
+- README, the page's help, `docs/live-mode-spec.md` and `try_window.py` (it follows
+  the end by what the window says; open or shut as it is told) say it.
+- **Not tried:** a real session; how long the real connection takes.
+- **Not committed** (the owner says when).
+- **Where it stands at 05:36, for whoever goes on** (the owner asked for it to be
+  written down before the conversation is compacted).
+  *The working tree of the work laptop*, on `main` at `50976f3` (committed
+  2026-12-16, not pushed), holds everything of 2026-12-28 and 2026-12-29
+  uncommitted: `live_window.py`, `live.py`, `config.py`, `app.py`,
+  `tests/conftest.py`, `tests/test_live_window.py`, `tests/test_app_live.py`,
+  `README.md`, `CLAUDE.md`, the skill, `docs/PROJECT.md`,
+  `docs/live-mode-spec.md`, and the new `scripts/dev/live-window/try_window.py`.
+  *His own app* runs from this working tree (restarted by him at 05:08), and its
+  small window is a process of 05:08 with the code of that minute: the changes
+  of this entry are not in it. A restart of the app does not replace it (the
+  app only asks a window that lives back on the screen): he closes it from its
+  menu (**Close the window**) and presses **Show the small window** on the Live
+  tab. That holds after every change to `live_window.py`, and is the price of a
+  window that outlives the app (§5, his to say whether it should).
+  *Asked of him and not answered yet:* whether to load OpenAI's library only
+  when needed, for a start about a second sooner (§5; asked once at 05:35, not
+  to be asked again unless he raises it; *he raised it at 08:09: "speed up the
+  session's start", done, entry above*). *Open from before:* when to commit
+  and push, and the personal laptop (§5; asked on 2026-12-29 04:26, not asked
+  again).
+  *Not tried by anybody yet:* a real session started from the window; the
+  changes of this entry in his own window.
+  *The pictures shown to him* are outside the repo, in
+  `Video-to-text-doc - Slike\`: `2026-12-29_0458_prozorcic-sa-dugmetom-start.png`
+  (the first version), `2026-12-29_0534_start-odmah-posle-kraja-ista-sirina.png`
+  and `2026-12-29_0534_otvoren-ostaje-otvoren.png` (this entry), and his own
+  picture of the wider row, `2026-12-29_0525_1_prozorcic-siri-dok-se-povezuje.png`.
+  His prompts are in `Video-to-text-doc - Promptovi.txt` beside that folder. The
+  patch scripts of the day were in the session's scratch folder and go with it;
+  what is worth keeping is `try_window.py` in the repo.
+  *Next, on his word:* the quicker start (§5); commit; the two laptops in line;
+  the page in a window of the app's own, as a trial (§5).
+
+### 2026-12-29 — The small window stands with the app: Start, back to that row after Stop, the last sessions
+
+*Work laptop, 04:33 to 05:05.* The owner, on the first step recommended for "the
+window as the front of the app" (§5): "do this: the small window opens together with
+the program and stands as one row with a button for the start. It starts a session
+the way the page does, and after Stop it goes back to that row. Under the arrow
+would be the last sessions."
+
+- **Built** (§3, "The window stands with the app…"): `live_window.py --stay`, opened
+  by the page once for each start of the app; the same row with "Ready" and a green
+  Start; Start as on the Live tab, with what Settings keeps; every session shown in
+  it, whoever started it; back to the row 8 s after the end; the last eight live
+  sessions of History under the arrow, a click opens one, Copy all copies it; one
+  window instead of two (the session's own window is not opened while this one
+  lives). A switch in the Live tab's Settings box, on unless switched off; **Show
+  the small window** also on the start form.
+- **Code:** `live_window.py` (`ready`, `past_line`, `stand`, `with_the_app`,
+  `start_session`, `_open`; in `_Window`: `_look_standing`, `_look_session`,
+  `_attach`, `_go_idle`, `_start`, `_fill_past`, `_past_chosen`; `menu_lines` and
+  `close_hint` take `stays`), `live.py` (`hold_window` and the three beside it
+  take `None` for the standing window; `past_sessions`, `past_text`;
+  `PREFERENCE_WINDOW_STAY`, `ChosenSettings.window_stay`), `config.py`
+  (`LIVE_WINDOW_STANDING`, `LIVE_WINDOW_PAST_SESSIONS`), `app.py`
+  (`_live_window_with_the_app`, `_save_live_window_stay`, the second button).
+- **Tried on a made-up session** (`try_window.py --stay --kept-size 427,290
+  --open`, his kept choices; no sound, no network, a scratch database with three
+  made-up sessions): the window is 406 pixels wide in the row with Start, with the
+  last sessions open (406 by 290), while starting, listening and back in the row;
+  486 while the row says "Live transcript" and 462 while it says "Ended · 1:07",
+  as before; its right side stays at the same pixel through all of it. From the
+  press on Start: connecting after 2.8 s, listening after 6.1 s (the made-up
+  session connects for 3 s), its end at 11.4 s, the row with Start again at 19.7 s
+  (8.3 s after the end).
+- **Tried with the page, on a copy of the code without `.env`** (no key, a scratch
+  history; port 8599, the built-in browser): the window's process (`live_window.py
+  --stay`) came up when the page was first opened, one window of 406 by 38 pixels;
+  `show(None)` and `start()` from other processes opened no second one; without a
+  key Start answers "No OpenAI API key: set OPENAI_API_KEY in the app's .env
+  file.", which is what the row then says; a made-up session beside it was shown in
+  the same window (the time, Stop), its end as "Ended · 1:10", and the row with
+  Start was back after it; **Show the small window** on the start form left one
+  window, and opened a new one after the window's process had been ended. The copy,
+  its app and its windows were stopped and removed afterwards. The owner's own app
+  (running since 04:04) was not touched.
+- **A false alarm, and what it left in the script:** in two earlier runs the window
+  stood somewhere else at the end (its right side at 577 and at 1697 instead of
+  1600), and the end stayed 11 to 12 s instead of 8. No fault of the placing: a
+  real mouse took the trial window by its row and moved it (the end stays for as
+  long as the mouse is on the window, which is what gave it away; the same happened
+  once in the trial with the page, where the kept corner went from 1500,700 to
+  1513,616). The script now
+  says "dragged with the mouse during the run" when the kept corner changed, and
+  follows the started session by what the window shows, not by fixed times.
+- **Tests:** 914 pass with ffmpeg (ten new: the row with Start and its three states; the last sessions as History's live rows, a line each; the standing window asked for and no second one opened; with the app unless Settings says no; what Start starts; a session shown and the row with Start again, news until Close; why nothing started; hidden or closed; the tab's second button; the switch in Settings). `ruff check` and `ruff format --check` clean. The page tests
+  never open the window: `tests/conftest.py` replaces `stand` and `with_the_app`.
+- README, the page's help, the skill, `CLAUDE.md`, `docs/live-mode-spec.md` and
+  `scripts/dev/live-window/try_window.py` (`--stay`) say it.
+- **Not tried:** a real session started from the window (his key, his sound); ✕ and
+  the shortcut on the standing window with a real mouse and keyboard; the window
+  beside his app as he runs it (his app was started before this change: it opens
+  the window after a restart).
+- The pictures of the trial, on one sheet, are outside the repo:
+  `Video-to-text-doc - Slike\2026-12-29_0458_prozorcic-sa-dugmetom-start.png`.
+- **Not committed** (the owner says when). Uncommitted in the work laptop's working
+  tree now: everything of 2026-12-28 and 2026-12-29 (the list in the entry below,
+  plus `tests/conftest.py`).
+
+### 2026-12-29 — A larger button for the arrow; "Show the small window" on the Live tab; the personal laptop read
+
+*Work laptop, 04:00 to 04:30.* The owner, after the pictures of 2026-12-28: "enlarge
+the button that folds the transcript"; "the personal laptop is on now, check it"; and,
+taking yesterday's offer, "add the Show the small window button on the Live tab".
+
+- **The personal laptop, read over SSH, nothing changed there** (`drugi-laptop.py
+  veza`, then a script that only reads): no uncommitted change and no stash, so the
+  width was not solved there and left uncommitted. It is behind and ahead at once:
+  it never pulled `d258624` and `d4800f9`, and it holds `c045249` (2026-12-25 09:00,
+  "docs: open items and recurring checks carried into Next steps", `docs/PROJECT.md`
+  +19 −1), which is not on GitHub. Its kept choices: `live_window_size` = 549,489,
+  `live_window_open` = on. A dry run on copies (`git merge-file` over the three
+  versions of `docs/PROJECT.md`, same line endings) merges `c045249` with
+  `origin/main`, with this laptop's `50976f3` and with today's text without a
+  conflict. Nothing was pulled, rebased or pushed on either machine; the order is in
+  §5, "Waiting for the owner".
+- **The arrow's button** twice as wide as Pause, its arrow larger; the row 406 by 38
+  pixels here. **Show the small window** on the Live tab: §3, "A larger button for
+  the arrow; the window asked back from the Live tab" (how a window that lives is
+  told from a missing one, and why one window stays one).
+- **Found while trying, and closed:** started anew, a window is on the screen after
+  3.4 s here, and a second press in that time started a second window. `main` takes
+  the session's window lock before it builds anything; a process that finds it held
+  asks the first to show and leaves.
+- **Tried on made-up data** (scratch folders throughout): `try_window.py` hides the
+  window and has another process call `live_window.show` — shown again; with no
+  window, two calls 0.4 s apart give one window, a third call a few seconds later
+  starts none, and no file is left in the state folder once the session and its
+  window are gone. **And through the page:** a second copy of the app on port 8599
+  over the made-up session, in the built-in browser: the button stands beside Stop
+  and Pause, a press opened the window (406 by 38), a second press left it at one.
+  Not tried: ✕ with a real mouse followed by the page's button (the hidden case was
+  tried only through the script), and a real session.
+- **Tests:** 904 pass with ffmpeg (four new: asked back or started; a second window
+  leaves; a new session clears what earlier windows left; the tab's button), the
+  slow one of 2026-12-15 among them this time. `ruff check` and `ruff format
+  --check` clean. Not run without ffmpeg (that is for before a push).
+- README, the page's help, the skill, `docs/live-mode-spec.md` and
+  `scripts/dev/live-window/try_window.py` (it now also hides the window and asks it
+  back) say it. The open items of 2026-12-28 in §5 are written as `**Owner:**` with
+  `[from …]`, as `c045249` writes them.
+- **Not committed** (the owner says when).
+- **Where it stands at 04:30, for whoever goes on** (the owner asked for everything
+  to be written down before the conversation is compacted). All of 2026-12-28 and
+  2026-12-29 is in the working tree of the work laptop, uncommitted: `live_window.py`,
+  `live.py`, `config.py`, `app.py`, `tests/test_live_window.py`,
+  `tests/test_app_live.py`, `README.md`, `CLAUDE.md`, the skill, `docs/PROJECT.md`,
+  `docs/live-mode-spec.md`, and the new `scripts/dev/live-window/try_window.py`.
+  `50976f3` (2026-12-16) is committed here and not pushed. He was asked "commit
+  these changes?" and has not answered; the question about the window as the front
+  of the app (§5) is unanswered too, and was not asked a second time. His own app
+  was started before these changes: it shows the new button after a restart. The
+  pictures shown to him are outside the repo, in `Video-to-text-doc - Slike\`
+  (`2026-12-28_1835_prozor-pre-i-posle.png`,
+  `2026-12-29_0422_vece-dugme-sa-strelicom.png`,
+  `2026-12-29_0426_dugme-prikazi-prozorcic-na-live-tabu.png`); his prompts are in
+  `Video-to-text-doc - Promptovi.txt` beside it. The scripts of the two days that
+  are worth keeping are in the repo (`try_window.py`); the rest was in the
+  session's scratch folder and is gone with it. Next, on his word: commit; bring
+  the two laptops in line (§5); then he tries a real session (§5, the first item).
+
+### 2026-12-28 — The live window as wide as its row every time; a large arrow for the transcript; the dots at the left end
+
+*Work laptop, from 18:10.* The owner, with a picture of the opened window about
+160 pixels wider than its row: it still opens wider than agreed ("I already asked
+you to solve this"); look whether it was solved on the personal laptop and not
+committed; what does ✕ do ("I practically lose that window"); the three dots,
+"somehow between stop and x"; the Transcript button too large, "only one large
+arrow"; and a question: the window as the front of the app, in the end without
+the browser.
+
+- **The personal laptop could not be asked:** `drugi-laptop.py veza` hung without
+  an answer (stopped by hand) and every Remote Control session of that machine is
+  offline, so it sleeps or is off. What can be told from here: the fix of 2026-12-15 was
+  made on this laptop and is in `origin/main` (`d258624`), and `origin/main` has
+  nothing this checkout lacks. Whether something uncommitted lies there is open
+  until that laptop is awake.
+- **Cause, change, what was not chosen:** §3, "As wide as its row every time…".
+  In short: a kept size counted as pulled by hand, so the fix of 2026-12-15 did
+  not apply; a kept width is no longer taken back at all.
+- **Tried on made-up data** (scratch `DATA_DIR`/`TEMP_DIR`/`UPLOAD_DIR`, a made-up
+  session that holds the lock and writes a status, the real window; no mouse or
+  key touched, the window's own methods called), with `live_window_size` =
+  427,290 and the transcript open from the start, as on this laptop. The code as
+  it was (`git archive HEAD`): 507 wide while connecting, still 507 with a row
+  of 427. Now: 462 while connecting (the row then says "Live transcript"), 382
+  once it listens, the row 382, the right side at the same pixel throughout;
+  opened 382 by 290 (the kept height); the menu under the dots with left sides
+  in line; the hint "Shut the transcript" over the arrow; pulled 150 wider it is
+  532, shut and opened again 532, pulled back 382 and following the row again.
+  A picture of before and after was shown to him
+  (`Video-to-text-doc - Slike\2026-12-28_1835_prozor-pre-i-posle.png`, outside
+  the repo).
+- **The trial is a script now:** `scripts/dev/live-window/try_window.py` (the
+  made-up session as a child process, the window in this one, a picture and the
+  widths after each step; `--kept-size`, `--open`, `--code` for another copy of
+  the code). It was written from nothing on 2026-12-08 and again today.
+  `CLAUDE.md` says to try the window with the owner's kept choices: the fault
+  was reported twice because the fix of 2026-12-15 was tried with nothing kept.
+- **✕:** not changed; `Ctrl+Shift+Space` is taken by Windows here (checked), so ✕
+  hides and the shortcut shows. Told to him, with an offer (§5).
+- **His question** (the window as the app's front): answered with a
+  recommendation, nothing built (§5, "Waiting for the owner").
+- **Tests:** `tests/test_live_window.py` follows (the kept width is not taken
+  back, with the figures of this laptop; a pulled width holds for the session
+  and is left again at the row's width; a large arrow alone and a small one
+  beside a word; the menu's left side in line with the dots). `ruff check` and
+  `ruff format --check` clean; 899 of 900 tests pass with ffmpeg, the one being
+  `test_app_live.py::test_start_passes_the_settings_and_the_running_session_is_shown`,
+  which passes alone (slow under the full suite here, as on 2026-12-15 and
+  2026-12-16). Not run without ffmpeg (that is for before a push). README, the
+  page's help, the skill and `docs/live-mode-spec.md` say the new row.
+- **Not committed** (the owner says when). Not yet seen in a real session.
 
 ### 2026-12-16 — A recording of one part is held against slow speech
 

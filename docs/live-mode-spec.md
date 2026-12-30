@@ -52,6 +52,57 @@ it, §5 says how and PROJECT.md §3 "Live transcript" says why.
 **Log of the work** (newest first; one line per step, with the clock time read from the
 clock):
 
+- 2026-12-29 08:27 **A session's start, from about 7 s to about 3** (the owner at
+  08:09: "speed up the session's start"). The session's process loaded `runs` and
+  `titles`, and with them OpenAI's library, before it did anything; `cli.py` now
+  loads them at the first use (`_on_first_use`), and a test fails if they come
+  back. From the process's start to listening: 6.6 to 7.7 s before, 2.4 to 3.6 s
+  after; the connection itself is 1.0 to 1.3 s of that (PROJECT.md §3 and journal
+  2026-12-29).
+- 2026-12-29 05:34 **The standing window after the owner's first try** (his
+  message of 05:25). At a session's end `_go_idle(status, over)` at once: Start
+  is back, `ended_line` under the row for 8 s (news until Start or ✕), and an
+  open window keeps that session's transcript (`ended_session`). One kept
+  `live_window_open` for every state, also at the app's start. `brief` says
+  "0:00" while a session connects (`TITLE_CONNECTING`): the row is 406 pixels
+  in every state. `_look_after`: every 250 ms while a start, a connection or
+  the last words are waited for. Measured: `cli.py live --status` 2.9 to 4.2 s,
+  `import cli` 1.87 s, OpenAI's library 1.12 s of it (PROJECT.md journal).
+- 2026-12-29 05:05 **The window stands with the app** (the owner at 04:33,
+  "do this" on the first step of the window as the front of the app).
+  `live_window.py --stay`, opened by the page once a start of the app
+  (`with_the_app`, Windows, `live_window_stay` on unless off). `ready()`: the
+  same row with "Ready" and a green Start; `start_session()` →
+  `live.start_process(chosen_settings())` in a thread; `_look_standing` turns
+  to whatever session holds the lock (`_attach`) and goes back to the row 8 s
+  after its end (`_go_idle`; news stays until Close). The last sessions under
+  the arrow: `live.past_sessions`, `live.past_text`, `past_line`. One window:
+  `window-app.lock`; `start()` and `show()` ask it and open no other; a
+  session's own window leaves when it comes. Tried with `try_window.py
+  --stay`: 406 pixels wide resting, listening and back, the right side in
+  place (PROJECT.md §3 and journal 2026-12-29).
+- 2026-12-29 04:26 **A larger button for the arrow; "Show the small window" on the
+  Live tab** (the owner at 04:00). `small_buttons`: the arrow's button 8 characters
+  (4), `_ARROW_ALONE_*` 1.7 / 0.8 / 0.2; the row 406 by 38 pixels on the work
+  laptop. `live_window.show(pid)`: a window that lives holds `window-<pid>.lock`
+  (`live.hold_window`, `live.window_is_up`) and takes `window-<pid>.show`
+  (`live.request_window`, `live.window_asked`, `_Window._asked_back`); none alive,
+  `start(pid)`. `main` takes the lock first, so a second process of one session
+  asks the first to show and leaves. `app._show_live_window`, key
+  `live_show_window`. Tried on made-up data: a hidden window asked back from
+  another process; no window, two presses 0.4 s apart, one window after 3.4 s
+  (PROJECT.md §3 and journal 2026-12-29).
+- 2026-12-28 18:32 **The opened window as wide as its row every time; one large arrow
+  in place of "Transcript ∨"; the dots at the row's left end** (the owner at 18:10,
+  with a picture of a window wider than its row). A kept width is not taken back
+  (`sized`: the kept height, the row's width); pulled wider it holds for the session
+  (`_wide_by_hand`), and `_refit` follows the row both ways. `BUTTON_OPEN` and
+  `BUTTON_SHUT` are names with the faces ∨ and ∧; an arrow alone is drawn large in the
+  button's middle (`_ARROW_ALONE_*`), the button as wide as Pause. `BUTTON_MENU` is
+  packed last (leftmost), its menu with left sides in line (`popup_under`). The row is
+  382 by 38 pixels on the work laptop (427 before). Tried on made-up data against
+  the code as it was (PROJECT.md §3 and journal 2026-12-28). The entries below
+  describe the row as it was on their day.
 - 2026-12-08 02:35 **The names' field is back, in the Live tab's Settings box** (the
   owner at 02:19: "put the names field back in Settings"). `PREFERENCE_KEYWORDS`
   (`live_keywords`) is read again: `chosen_settings().keywords` is what the box keeps

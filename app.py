@@ -41,6 +41,7 @@ import db
 import frames
 import hotkey
 import live
+import live_window
 import recordings
 import runs
 import titles
@@ -173,6 +174,17 @@ _LIVE_WIDGET_KEYS = (
 )
 
 ProgressCallback = Callable[[dict[str, Any]], None]
+
+
+@st.cache_resource(show_spinner=False)
+def _live_window_with_the_app() -> bool:
+    """Open the small window as the app starts: once, however many tabs open.
+
+    Returns:
+        Whether it was opened, or asked back (see
+        :func:`live_window.with_the_app`).
+    """
+    return live_window.with_the_app()
 
 
 @st.cache_resource(show_spinner=False)
@@ -640,6 +652,19 @@ def _save_live_window() -> None:
     db.set_preference(live.PREFERENCE_WINDOW, value)
 
 
+def _save_live_window_stay() -> None:
+    """Store whether the small window comes up with the app (a widget callback).
+
+    Switched on, the window is opened at once: the app has started already.
+    """
+    box = st.session_state.live_window_stay_box
+    db.set_preference(
+        live.PREFERENCE_WINDOW_STAY, live.WINDOW_ON if box else live.WINDOW_OFF
+    )
+    if box:
+        st.session_state.live_window_failed = not live_window.stand()
+
+
 def _save_live_window_mark() -> None:
     """Store whether the small window has a Mark button (a widget callback)."""
     box = st.session_state.live_window_mark_box
@@ -770,6 +795,7 @@ def render_live_settings(disabled: bool) -> None:
         "live_quiet_box", min(chosen.quiet_stop_minutes, LIVE_MAX_MINUTES)
     )
     st.session_state.setdefault("live_window_box", chosen.window)
+    st.session_state.setdefault("live_window_stay_box", chosen.window_stay)
     # These two are switched from the small window's own menu as well (a
     # click with the right button on it): the page shows what is kept, not
     # what it showed last.
@@ -834,19 +860,45 @@ def render_live_settings(disabled: bool) -> None:
             "A small window on top of the others for as long as a session "
             "runs, whoever started it. It is one short row: how long it has "
             "listened, two thin bars for how loud the two sides are, **Copy "
-            "all** (**Copy part** while something is selected), "
-            "**Transcript ∨**, a pause sign (then a triangle to go on) and a "
-            "red square to stop. **Transcript ∨** drops the whole transcript "
-            "down under the row: who said what and when, to read back with "
-            "the mouse wheel, select and copy. The window grows to the left "
-            "for it, so the buttons and ✕ stay where they are. Open, it is "
-            "pulled larger or smaller with the mouse by any side or corner, "
-            "and comes back that size. Drag it by its row wherever it is not "
-            "in the way; ✕ or the shortcut below hides it (the session goes "
-            "on). A click with the right button on the row opens a small "
-            "menu: the two switches below, hiding, and its size and place as "
-            "at first. When a session ends by itself or fails, the window "
-            "stays and says why."
+            "all** (**Copy part** while something is selected), an arrow, a "
+            "pause sign (then a triangle to go on) and a red square to stop. "
+            "The arrow drops the whole transcript down under the row, in a "
+            "window as wide as the row: who said what and when, to read back "
+            "with the mouse wheel, select and copy; the same arrow, turned "
+            "up, shuts it. Open, the window is pulled larger or smaller with "
+            "the mouse by any side or corner; the next time it is as high as "
+            "you left it and as wide as its row again. Drag it by its row "
+            "wherever it is not in the way; ✕ or the shortcut below hides it "
+            "(the session goes on; the shortcut shows it again, and so does "
+            "**Show the small window** beside Stop while a session runs). The "
+            "three dots at the row's left end, or a click with the right "
+            "button on the row, open a small menu: the two switches below, "
+            "hiding, and its size and place as at first. When a session ends "
+            "by itself or fails, the window stays and says why."
+        ),
+    )
+    st.checkbox(
+        "Open the small window when the app starts",
+        key="live_window_stay_box",
+        on_change=_save_live_window_stay,
+        disabled=disabled,
+        help=(
+            "The small window comes up with the app and stands there while "
+            "nothing is listened to, as the same short row with a green "
+            "**Start** in the red square's place: one press starts a live "
+            "transcript with what this Settings box keeps (the microphone is "
+            "listened to), without opening the browser. It shows every "
+            "session that runs, however it was started. Start is back as "
+            "soon as a session is over, and how it ended is said under the "
+            "row for a few seconds. Open or shut, the window stays as you "
+            "left it: open, the transcript of the session that was just "
+            "over stays under the row. While "
+            "nothing runs, its arrow lists the last live sessions that "
+            "History keeps; a click on one opens its text, and **Copy all** "
+            "copies it. ✕ or the shortcut hides it; **Close the window** in "
+            "its menu closes it until the app starts again or **Show the "
+            "small window** on this tab is pressed. Switched off, a window "
+            "comes up only with a session, as the switch above says."
         ),
     )
     st.checkbox(
@@ -3596,6 +3648,23 @@ def _live_pause_input(disabled: bool) -> None:
     )
 
 
+# What the Live tab says when the small window could not be opened.
+_LIVE_WINDOW_FAILED = (
+    "The small window could not be opened. A session goes on without it; its "
+    "text is on this tab."
+)
+
+
+def _show_live_window(session: int | None) -> None:
+    """Bring the small window back on the screen (the button's callback).
+
+    Args:
+        session: The running session's process id, as its status says it;
+            ``None`` while no session runs.
+    """
+    st.session_state.live_window_failed = not live_window.show(session)
+
+
 @st.fragment(run_every=LIVE_PAGE_REFRESH_SECONDS)
 def _live_running_view(disabled: bool = False) -> None:
     """Draw the session that is running, with its buttons; redraws itself meanwhile.
@@ -3604,7 +3673,8 @@ def _live_running_view(disabled: bool = False) -> None:
     small window or by a command, and a button drawn outside would go on
     saying "Pause" over a session that is paused. There is no Mark here: it
     is in the small window, which is what is in sight during a call (the
-    owner, 2026-12-06).
+    owner, 2026-12-06). The third button brings that window back when it
+    was hidden or closed.
 
     Args:
         disabled: Lock the buttons (a transcription is running on this page).
@@ -3648,6 +3718,26 @@ def _live_running_view(disabled: bool = False) -> None:
                     "quiet minutes set under Settings the session ends by itself."
                 ),
             )
+        # ✕ and the shortcut hide the small window, and whoever does not
+        # remember the shortcut had no way back to it (the owner,
+        # 2026-12-28: "I practically lose that window").
+        st.button(
+            "Show the small window",
+            icon=":material/picture_in_picture:",
+            key="live_show_window",
+            on_click=_show_live_window,
+            args=(status.get("pid"),),
+            disabled=disabled,
+            help=(
+                "Brings the small window back on the screen: one that was "
+                "hidden with ✕ or its shortcut is shown where it was, within "
+                "a second; where there is none (closed, or switched off under "
+                "Settings) one is opened for this session, which takes a few "
+                "seconds."
+            ),
+        )
+    if st.session_state.pop("live_window_failed", False):
+        st.warning(_LIVE_WINDOW_FAILED, icon=":material/warning:")
     if stop:
         with st.spinner("Finishing the last words…"):
             st.session_state.live_still_finishing = not live.stop_and_wait()
@@ -3888,6 +3978,25 @@ def _render_live_start(disabled: bool) -> None:
                     "session that runs shows the same bars."
                 ),
             )
+            # The window that stands with the app, for whoever hid or closed
+            # it: Start is in it too.
+            st.button(
+                "Show the small window",
+                icon=":material/picture_in_picture:",
+                key="live_show_window_idle",
+                on_click=_show_live_window,
+                args=(None,),
+                disabled=disabled,
+                help=(
+                    "Brings the small window on the screen: the short row "
+                    "with **Start** that stands with the app. One that was "
+                    "hidden with ✕ or its shortcut is shown where it was, "
+                    "within a second; one that was closed is opened again, "
+                    "which takes a few seconds."
+                ),
+            )
+        if st.session_state.pop("live_window_failed", False):
+            st.warning(_LIVE_WINDOW_FAILED, icon=":material/warning:")
         if tested:
             problem = live.start_check(microphone)
             if problem:
@@ -4089,6 +4198,8 @@ def main() -> None:
     enable_file_log()
     db.init_db()
     init_session_state()
+    # The small window with Start comes up with the app (once a process).
+    _live_window_with_the_app()
     if "checkpoints_pruned" not in st.session_state:
         # Saved parts of abandoned runs hold transcript text; do not keep them
         # forever just because nobody pressed "Clean temporary files".

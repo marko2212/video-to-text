@@ -38,7 +38,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 from websockets.sync.client import connect as _websocket_connect
@@ -121,6 +121,9 @@ from config import (
     LIVE_WHO_SWITCH_MS,
     LIVE_WHO_THEM,
     LIVE_WINDOW_HOTKEY,
+    LIVE_WINDOW_LOCK_FILENAME,
+    LIVE_WINDOW_SHOW_FILENAME,
+    LIVE_WINDOW_STANDING,
     LIVE_WS_URL,
     PREFERENCE_SERBIAN_LATIN,
     PROVIDER_OPENAI,
@@ -191,6 +194,11 @@ PREFERENCE_WINDOW_MARK = "live_window_mark"
 # (not stored: :data:`config.LIVE_WINDOW_HOTKEY`; stored empty: none).
 PREFERENCE_WINDOW_PRIVATE = "live_window_private"
 PREFERENCE_WINDOW_HOTKEY = "live_window_hotkey"
+# Whether the small window comes up with the app and stands there with a
+# Start button while no session runs (on unless ``WINDOW_OFF`` is stored; the
+# owner, 2026-12-28: "once I start this program, this tool appears at once,
+# only it does not start the live transcript, it lets me start it").
+PREFERENCE_WINDOW_STAY = "live_window_stay"
 # The pause in the speech that ends a paragraph, in seconds, as a number.
 PREFERENCE_PARAGRAPH_PAUSE = "live_paragraph_pause"
 # The names and terms the model should recognise, as the Settings box keeps
@@ -2037,6 +2045,9 @@ class ChosenSettings:
             and screen sharing (on unless it is switched off in Settings).
         window_hotkey: The shortcut that hides and shows the small window,
             as :func:`hotkey.parse` reads it; empty for none.
+        window_stay: The small window comes up with the app and stands there
+            with Start while no session runs (on unless it is switched off
+            in Settings).
     """
 
     languages: tuple[str, ...]
@@ -2049,6 +2060,7 @@ class ChosenSettings:
     window_mark: bool = False
     window_private: bool = True
     window_hotkey: str = ""
+    window_stay: bool = True
 
 
 def paragraph_pause(text: str | float | None) -> float | None:
@@ -2163,6 +2175,7 @@ def chosen_settings() -> ChosenSettings:
         window_mark=stored.get(PREFERENCE_WINDOW_MARK) == WINDOW_ON,
         window_private=stored.get(PREFERENCE_WINDOW_PRIVATE) != WINDOW_OFF,
         window_hotkey=shortcut.text if shortcut else "",
+        window_stay=stored.get(PREFERENCE_WINDOW_STAY) != WINDOW_OFF,
     )
 
 
@@ -2342,6 +2355,130 @@ def request_mark(words: str = "") -> bool:
     with _state_file(LIVE_MARK_FILENAME).open("a", encoding="utf-8") as handle:
         handle.write(f"{line}\n")
     return True
+
+
+def _window_file(pattern: str, session: int | None) -> Path:
+    """Return a small window's file in the state folder.
+
+    Args:
+        pattern: :data:`config.LIVE_WINDOW_LOCK_FILENAME` or
+            :data:`config.LIVE_WINDOW_SHOW_FILENAME`.
+        session: The process id of the session the window is for; ``None``
+            for the window that stands with the app.
+    """
+    whose = LIVE_WINDOW_STANDING if session is None else session
+    return _state_file(pattern.format(whose))
+
+
+def hold_window(session: int | None) -> IO[bytes] | None:
+    """Say that a small window lives in this process.
+
+    The window's process calls it and keeps what it gets for as long as it
+    lives, shown or hidden: that is how another process knows whether there
+    is a window to ask back (:func:`window_is_up`).
+
+    Args:
+        session: The session's process id; ``None`` for the window that
+            stands with the app, whatever session runs.
+
+    Returns:
+        The locked file, open; ``None`` when another such window holds it
+        already.
+    """
+    handle = _window_file(LIVE_WINDOW_LOCK_FILENAME, session).open("a+b")
+    if try_lock(handle):
+        return handle
+    handle.close()
+    return None
+
+
+def window_is_up(session: int | None) -> bool:
+    """Return True while such a small window lives, shown or hidden.
+
+    Args:
+        session: The session's process id; ``None`` for the window that
+            stands with the app.
+    """
+    path = _window_file(LIVE_WINDOW_LOCK_FILENAME, session)
+    try:
+        handle = path.open("r+b")
+    except OSError:
+        return False
+    with handle:
+        return not try_lock(handle)
+
+
+def request_window(session: int | None) -> None:
+    """Ask a small window to come back on the screen.
+
+    The window takes it at its next look (:func:`window_asked`), within about
+    a second. Nothing takes it when no such window lives: see
+    :func:`window_is_up`.
+
+    Args:
+        session: The session's process id; ``None`` for the window that
+            stands with the app.
+    """
+    path = _window_file(LIVE_WINDOW_SHOW_FILENAME, session)
+    path.write_text("show", encoding="utf-8")
+
+
+def window_asked(session: int | None) -> bool:
+    """Take a request to show a small window, if there is one.
+
+    Args:
+        session: The session's process id; ``None`` for the window that
+            stands with the app.
+
+    Returns:
+        True once for every time it was asked since the last look.
+    """
+    path = _window_file(LIVE_WINDOW_SHOW_FILENAME, session)
+    if not path.exists():
+        return False
+    _remove(path)
+    return True
+
+
+def past_sessions(count: int) -> list[dict[str, Any]]:
+    """Return the last live sessions that History keeps, newest first.
+
+    For the window that stands with the app: what its arrow lists while no
+    session runs.
+
+    Args:
+        count: How many at most.
+
+    Returns:
+        For each its History row's ``id``, its ``title`` (empty when it has
+        none), its file's name, when it was made (``created_at``, local
+        time) and how many ``minutes`` it ran.
+    """
+    db.init_db()
+    rows = [row for row in db.list_transcriptions() if row["model"] == LIVE_MODEL]
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"] or "",
+            "filename": row["filename"],
+            "created_at": row["created_at"],
+            "minutes": row["duration_minutes"] or 0.0,
+        }
+        for row in rows[:count]
+    ]
+
+
+def past_text(row_id: int) -> str:
+    """Return the transcript of a live session that History keeps.
+
+    Args:
+        row_id: Its History row.
+
+    Returns:
+        The text; empty when the row is gone.
+    """
+    row = db.get_transcription(row_id)
+    return str(row["transcript"]) if row else ""
 
 
 def request_paragraph_pause(seconds: float) -> bool:
@@ -3209,6 +3346,18 @@ def run(
         ]
         for leftover in asked:
             _remove(leftover)
+        # Nor what earlier sessions' windows left behind. This session's own
+        # window may be up already and is left alone; one that still stands
+        # over an earlier session's end holds its file, which then stays.
+        patterns = (LIVE_WINDOW_LOCK_FILENAME, LIVE_WINDOW_SHOW_FILENAME)
+        # Nor is the window that stands with the app an earlier session's.
+        keep = (os.getpid(), LIVE_WINDOW_STANDING)
+        own = {pattern.format(whose) for pattern in patterns for whose in keep}
+        for pattern in patterns:
+            for leftover in stop_file.parent.glob(pattern.format("*")):
+                if leftover.name not in own:
+                    with suppress(OSError):
+                        leftover.unlink()
         runner = _Runner(request, stop, connect or _connect, on_paragraph)
         # From the first instant the status is this session's own: whoever
         # looks (the page that started it, `live --status`) must not read the

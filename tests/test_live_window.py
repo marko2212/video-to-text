@@ -8,6 +8,8 @@ import dataclasses
 import os
 import sys
 
+import pytest
+
 import config
 import live
 import live_window
@@ -129,10 +131,13 @@ def test_the_whole_transcript_can_be_opened_for_as_long_as_there_is_a_file():
     assert live_window.BUTTON_OPEN in paused.controls
     assert live_window.BUTTON_OPEN in over.controls
     assert live_window.BUTTON_OPEN not in connecting.controls
-    # The button has room for what it says while the text is open, and Copy
-    # all for what it says while a part is selected.
+    # The button carries an arrow and no word (the owner, 2026-12-28: with
+    # "Transcript" on it, it "takes room"), and is the widest of the signs
+    # (2026-12-29: "enlarge the button that folds the transcript"), still
+    # narrower than it was with the word; Copy all has room for what it says
+    # while a part is selected.
     widths = live_window.small_buttons(False)
-    assert widths[live_window.BUTTON_OPEN] >= len(live_window.BUTTON_SHUT)
+    assert widths[live_window.BUTTON_PAUSE] < widths[live_window.BUTTON_OPEN] < 12
     assert widths[live_window.BUTTON_COPY] >= len(live_window.BUTTON_COPY_PART)
 
 
@@ -459,6 +464,109 @@ def test_a_window_that_cannot_be_opened_does_not_stop_the_session(monkeypatch):
     assert live_window.start() is False
 
 
+def test_a_hidden_window_is_asked_back_and_a_missing_one_is_started(monkeypatch):
+    """The owner, 2026-12-28: after ✕ "I practically lose that window and can
+    never use it again", short of stopping the session; 2026-12-29: a "Show
+    the small window" button on the Live tab."""
+    started = []
+    monkeypatch.setattr(
+        live_window.subprocess,
+        "Popen",
+        lambda command, **options: started.append(command),
+    )
+
+    # No window of the session lives: one is started for that session.
+    assert not live.window_is_up(4242)
+    assert live_window.show(4242)
+    assert [command[-1] for command in started] == ["4242"]
+    assert not live.window_asked(4242)
+
+    # One lives (it holds its file for as long as its process does): it is
+    # asked, and nothing is started. Another session's window is another's.
+    held = live.hold_window(4242)
+    assert held is not None and live.hold_window(4242) is None
+    assert live.window_is_up(4242) and not live.window_is_up(4243)
+    assert live_window.show(4242)
+    assert len(started) == 1
+    assert not live.window_asked(4243)
+    # Taken once, at the window's next look.
+    assert live.window_asked(4242) and not live.window_asked(4242)
+
+    # The window's own side: it says that it lives, and comes back on the
+    # screen when asked while hidden; shown already, it stays as it is.
+    held.close()
+    shown = []
+    window = object.__new__(live_window._Window)
+    window._session, window._alive, window._hidden = 4242, None, True
+    window._show = lambda: shown.append("shown")
+    window._asked_back()
+    assert live.window_is_up(4242) and shown == []
+    live.request_window(4242)
+    window._asked_back()
+    assert shown == ["shown"]
+    window._hidden = False
+    live.request_window(4242)
+    window._asked_back()
+    assert shown == ["shown"] and not live.window_asked(4242)
+    # Before it knows its session it holds nothing.
+    stranger = object.__new__(live_window._Window)
+    stranger._session, stranger._alive, stranger._hidden = None, None, True
+    stranger._asked_back()
+    assert stranger._alive is None
+    window._alive.close()
+    assert not live.window_is_up(4242)
+
+
+def test_a_second_window_of_a_session_leaves_and_asks_the_first_to_show(monkeypatch):
+    """A new window takes a few seconds to come up (3.4 s on the owner's work
+    laptop), and a second press on the tab's button in that time starts a
+    second process: there is to be one window all the same."""
+    built = []
+    monkeypatch.setattr(live_window, "_Window", lambda *given: built.append(given))
+    held = live.hold_window(4242)
+
+    assert live_window.main(["4242"]) == 0
+
+    assert built == []
+    assert live.window_asked(4242)
+    held.close()
+
+
+def test_a_new_session_clears_what_earlier_windows_left(monkeypatch, tmp_path):
+    folder = config.get_settings().live_state_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    stale = [
+        folder / config.LIVE_WINDOW_LOCK_FILENAME.format(111),
+        folder / config.LIVE_WINDOW_SHOW_FILENAME.format(111),
+    ]
+    own = folder / config.LIVE_WINDOW_SHOW_FILENAME.format(os.getpid())
+    standing = folder / config.LIVE_WINDOW_SHOW_FILENAME.format(
+        config.LIVE_WINDOW_STANDING
+    )
+    for path in (*stale, own, standing):
+        path.write_text("", encoding="utf-8")
+
+    class _Stopped(Exception):
+        pass
+
+    def no_runner(*args, **kwargs):
+        raise _Stopped
+
+    monkeypatch.setattr(live, "_Runner", no_runner)
+    request = live.LiveRequest(
+        api_key="test-key",
+        source=config.LIVE_SOURCE_FILE,
+        transcript=tmp_path / "live.txt",
+    )
+    with pytest.raises(_Stopped):
+        live.run(request)
+
+    assert not any(path.exists() for path in stale)
+    # What was asked of this session's own window is not taken from it, nor
+    # what was asked of the window that stands with the app.
+    assert own.exists() and standing.exists()
+
+
 def test_without_a_screen_the_window_leaves_quietly(monkeypatch):
     """CI has no display, and a server's Python may have no tkinter at all."""
     import builtins
@@ -530,7 +638,7 @@ def _bare_window(root, grips):
     window._size = None
     window._least = (0, 0)
     window._pull = None
-    window._by_hand = False
+    window._wide_by_hand = None
     window._at = root.at
     window._row_wide = root.size[0]
     window._menu = _NoMenu()
@@ -600,7 +708,11 @@ def test_the_short_row_says_only_for_how_long_while_a_session_listens():
     assert live_window.brief(paused) == live_window.brief(away) == clock
     # Before it is up the title says what it is; after it is over, how it
     # ended, without "Live transcript" before it.
-    assert live_window.brief(connecting) == connecting.title
+    # While it connects the row says a time too, so it is as wide as it will be
+    # (the owner, 2026-12-29: for a moment the panel was wider, "I do not know
+    # what for"); that it connects is said in the line under the row.
+    assert live_window.brief(connecting) == "0:00"
+    assert live_window.shows_line(connecting)
     assert live_window.brief(over) == f"Ended · {clock}"
     failed = live_window.view(_status(live.STATE_FAILED), False)
     assert live_window.brief(failed) == "Failed"
@@ -613,17 +725,20 @@ def test_the_short_row_says_only_for_how_long_while_a_session_listens():
     stopping = dataclasses.replace(listening, line="Finishing…", button="")
     assert live_window.shows_line(stopping)
 
-    # Pause, Resume and Stop are signs there; the other buttons say their names.
+    # Pause, Resume, Stop and the two arrows of the transcript are signs
+    # there; the other buttons say their names.
     faces = [
         live_window.face(label)
         for label in (
             live_window.BUTTON_PAUSE,
             live_window.BUTTON_RESUME,
             live_window.BUTTON_STOP,
+            live_window.BUTTON_OPEN,
+            live_window.BUTTON_SHUT,
         )
     ]
-    assert len(set(faces)) == 3 and all(len(sign) <= 2 for sign in faces)
-    for label in (live_window.BUTTON_CLOSE, live_window.BUTTON_OPEN, "Copied"):
+    assert len(set(faces)) == 5 and all(len(sign) <= 2 for sign in faces)
+    for label in (live_window.BUTTON_CLOSE, live_window.BUTTON_COPY, "Copied"):
         assert live_window.face(label) == label
 
 
@@ -645,18 +760,26 @@ def test_a_button_is_a_shape_with_smooth_round_corners():
     assert live_window.rounded(40, 20, 6, fill, around)[0][20] == fill
 
 
-def test_the_opened_window_is_as_large_as_it_was_pulled_within_limits():
-    """The owner, 2026-12-07: "I want to spread it and shrink it with the mouse"."""
-    natural, least, most = (800, 420), (380, 180), (1920, 1080)
+def test_the_opened_window_is_as_high_as_it_was_pulled_and_as_wide_as_its_row():
+    """The owner, 2026-12-07: "I want to spread it and shrink it with the
+    mouse"; 2026-12-28: it "should be as wide as these tools take, I want no
+    empty room over that"."""
+    natural, least, most = (420, 420), (420, 180), (1920, 1080)
 
     def sized(stored):
         return live_window.sized(stored, natural, least, most)
 
     assert sized(None) == sized("") == sized("wide,high") == natural
-    assert sized("1000,600") == (1000, 600)
+    # Of what was kept, the height comes back; the width is the row's.
+    assert sized("1000,600") == (420, 600)
     assert sized("200,100") == least
-    # A screen that has gone since: no larger than what is there now.
-    assert sized("3000,2000") == most
+    # A screen that has gone since: no higher than what is there now.
+    assert sized("3000,2000") == (420, 1080)
+    # As it was on 2026-12-28: "427,290" kept, and the window opened while
+    # the row still said "Live transcript" and was 590 wide. It takes that
+    # row's width, and follows the row when it gets narrower (`_refit`);
+    # held to be a width pulled by hand, it had stayed 590 wide.
+    assert live_window.sized("427,290", (590, 420), (590, 180), most) == (590, 290)
 
 
 def test_pulling_an_edge_changes_the_size_and_keeps_it(monkeypatch):
@@ -690,6 +813,8 @@ def test_pulling_an_edge_changes_the_size_and_keeps_it(monkeypatch):
         live_window.PREFERENCE_SIZE: "900,500",
         live_window.PREFERENCE_CORNER: "1000,200",
     }
+    # Wider than its row, it is that wide for the rest of the session.
+    assert window._wide_by_hand == 900
     window._pull_begun(_Press(None, 500, 700), 0, 1)
     window._pulled(_Press(None, 900, 650))
     assert (window._size, root.at) == ((900, 450), (100, 200))
@@ -722,6 +847,10 @@ def test_pulling_an_edge_changes_the_size_and_keeps_it(monkeypatch):
     window._pull_begun(_Press(None, 100, 200), -1, -1)
     window._pulled(_Press(None, 3000, 3000))
     assert (window._size, root.at) == ((380, 180), (720, 470))
+    # Let go at its row's width, it follows the row again.
+    window._pull_done(None)
+    assert window._wide_by_hand is None
+    window._pull_begun(_Press(None, 720, 470), -1, -1)
     # No side leaves the screen.
     window._pulled(_Press(None, -5000, -5000))
     assert (window._size, root.at) == ((1100, 650), (0, 0))
@@ -796,7 +925,7 @@ def test_the_row_keeps_its_right_corner_when_its_width_changes():
     assert root.at == (1080, 300)
     # Open and pulled wide enough, the window stays as it is; too narrow for
     # its row, it grows to the left.
-    window._by_hand = True
+    window._wide_by_hand = 800
     window._size, window._least = (800, 500), (420, 200)
     window._at = (700, 300)
     window._head.wide = 500
@@ -806,11 +935,17 @@ def test_the_row_keeps_its_right_corner_when_its_width_changes():
         (500, 200),
         (1080, 300),
     )
+    window._wide_by_hand = 450
     window._size = (450, 500)
     window._at = (1050, 300)
     window._head.wide = 520
     window._refit()
     assert (window._size, root.at) == ((520, 500), (980, 300))
+    # And back to what it was pulled to once the row is narrow again: a row
+    # that was wide for a while does not leave the window that wide.
+    window._head.wide = 420
+    window._refit()
+    assert (window._size, root.at) == ((450, 500), (1050, 300))
 
 
 def test_the_opened_window_not_pulled_follows_its_row_in_and_out():
@@ -837,8 +972,8 @@ def test_the_opened_window_not_pulled_follows_its_row_in_and_out():
         (420, 200),
         (1080, 300),
     )
-    # Once pulled with the mouse, it keeps the width it was pulled to.
-    window._by_hand = True
+    # Once pulled wider with the mouse, it keeps the width it was pulled to.
+    window._wide_by_hand = 700
     window._size = (700, 500)
     window._at = (800, 300)
     window._head.wide = 380
@@ -889,11 +1024,14 @@ def test_the_signs_are_drawn_in_the_middle_of_their_buttons():
     assert len({shade for row in mixed for shade in row}) > 3
 
 
-def test_the_arrow_after_transcript_is_drawn_beside_the_word():
-    """The owner, 2026-12-08 01:54, of the arrow that stood small at the foot
-    of the letters: "place this little line by Transcript a little better"."""
+def test_an_arrow_is_drawn_large_alone_and_small_beside_a_word():
+    """The owner, 2026-12-28: "only one large arrow that shows whether
+    something is folded or spread", in place of "Transcript ∨". Beside a
+    word an arrow is the small one of 2026-12-08 01:54 ("place this little
+    line by Transcript a little better")."""
     down, up = "∨", "∧"
-    assert (live_window.BUTTON_OPEN[-1], live_window.BUTTON_SHUT[-1]) == (down, up)
+    assert live_window.face(live_window.BUTTON_OPEN) == down
+    assert live_window.face(live_window.BUTTON_SHUT) == up
 
     def covered(cover):
         return [
@@ -937,6 +1075,22 @@ def test_the_arrow_after_transcript_is_drawn_beside_the_word():
         assert abs(left - right) <= space
         # The arrow begins after the word's end, with a gap.
         assert min(x for x, _ in placed) > left + words + 1
+        # Alone it is the larger of the two, both ways.
+        small = [max(axis) - min(axis) for axis in zip(*placed, strict=True)]
+        large = [max(axis) - min(axis) for axis in zip(*both[down], strict=True)]
+        assert large[0] > 1.5 * small[0] and large[1] > 1.5 * small[1]
+
+    # In the button it stands in (twice as wide as Pause) the large arrow is
+    # in the middle, to the pixel, and leaves room on every side.
+    for width, height in ((68, 22), (87, 28), (101, 33)):
+        for name in (down, up):
+            cover = live_window.sign(name, width, height)
+            assert cover == [row[::-1] for row in cover]
+            points = covered(cover)
+            across = [x for x, _ in points]
+            rows = [y for _, y in points]
+            assert min(rows) + max(rows) == height - 1
+            assert min(across) >= width // 5 and min(rows) >= height // 5
 
 
 def test_three_dots_open_the_menu_under_themselves():
@@ -952,18 +1106,20 @@ def test_three_dots_open_the_menu_under_themselves():
         assert len([run for run in runs.split(".") if run]) == 3
 
     desktop = (0, 0, 1920, 1080)
-    # Under the button, right sides in line.
+    # Under the button, left sides in line: the dots are at the row's left
+    # end (the owner, 2026-12-28, of where they stood: "somehow between stop
+    # and x", where a slip ends the session or takes the window away).
     assert live_window.popup_under((900, 100, 922, 128), (346, 144), desktop, 4) == (
-        576,
+        900,
         132,
     )
-    # No room under it: over it. No room to the left: at the screen's side.
+    # No room under it: over it. No room to the right: at the screen's side.
     assert live_window.popup_under((900, 1000, 922, 1028), (346, 144), desktop, 4) == (
-        576,
+        900,
         852,
     )
-    assert live_window.popup_under((100, 100, 122, 128), (346, 144), desktop, 4) == (
-        0,
+    assert live_window.popup_under((1800, 100, 1822, 128), (346, 144), desktop, 4) == (
+        1574,
         132,
     )
 
@@ -986,9 +1142,8 @@ def test_the_menu_offers_what_settings_holds_for_the_window():
         assert leave == (live_window.MENU_CLOSE, "", False)
 
     # Over ✕ the window says that the shortcut shows it again.
-    assert "Ctrl+Shift+Space shows it again" in live_window.close_hint(
-        "Ctrl+Shift+Space", True
-    )
+    hint = live_window.close_hint("Ctrl+Shift+Space", True)
+    assert "Ctrl+Shift+Space or the Live tab shows it again" in hint
     assert "session goes on" in live_window.close_hint("", True)
     assert live_window.close_hint("Ctrl+Shift+Space", False) == "Close"
 
@@ -1029,12 +1184,397 @@ def test_the_scrollbar_has_a_thumb_that_says_where_the_text_stands():
 
 def test_one_button_opens_and_shuts_the_transcript_with_an_arrow_that_turns():
     """The owner, 2026-12-07: "let it be a simple drop-down button"."""
-    name, arrow = live_window.BUTTON_OPEN.split()
-    assert live_window.BUTTON_SHUT.split()[0] == name
-    # A hollow arrow (the owner, 2026-12-07 23:17: "let it be empty").
-    assert (arrow, live_window.BUTTON_SHUT.split()[1]) == ("∨", "∧")
+    # A hollow arrow (the owner, 2026-12-07 23:17: "let it be empty"), down
+    # to open and up to shut; what it does is said by the hint over it.
+    faces = [
+        live_window.face(label)
+        for label in (live_window.BUTTON_OPEN, live_window.BUTTON_SHUT)
+    ]
+    assert faces == ["∨", "∧"]
+    assert live_window.BUTTON_OPEN != live_window.BUTTON_SHUT
     # It is the last one named; in the row it stands first of the buttons.
     assert list(live_window.small_buttons(True))[-1] == live_window.BUTTON_OPEN
     assert config.LIVE_WINDOW_TEXT_LINES > config.LIVE_WINDOW_TEXT_LEAST_LINES
     # A little see-through, and never so much that the text is hard to read.
     assert 0.85 <= config.LIVE_WINDOW_OPACITY < 1
+
+
+def test_the_standing_window_offers_start_while_no_session_runs():
+    """The owner, 2026-12-28: "once I start this program, this tool appears at
+    once, only it does not start the live transcript, it lets me start it"."""
+    shown = live_window.ready()
+    assert shown.button == live_window.BUTTON_START
+    # In place of a time, and as wide as one: the row is as wide either way.
+    assert live_window.brief(shown) == "Ready"
+    assert len(live_window.brief(shown)) == live_window._TITLE_CHARACTERS
+    # One row: no line under it. The arrow lists the last sessions.
+    assert not live_window.shows_line(shown)
+    assert shown.controls == (live_window.BUTTON_OPEN,)
+
+    # A start on its way: Start cannot be pressed twice, and the row says so.
+    starting = live_window.ready(starting=True)
+    assert starting.button == "" and starting.line == "Starting…"
+    assert live_window.shows_line(starting)
+
+    # A start that failed says why, and Start can be pressed again.
+    failed = live_window.ready(problem="The live transcript needs an OpenAI API key.")
+    assert failed.tone == live_window.TONE_FAILED
+    assert failed.button == live_window.BUTTON_START
+    assert live_window.shows_line(failed) and "API key" in failed.line
+
+    # One of the last sessions is open under the row: its text can be copied.
+    assert live_window.BUTTON_COPY in live_window.ready(past=True).controls
+
+    # A session is just over: Start is there at once, and how it ended is said
+    # under the row (in red when it failed).
+    over = live_window.view(_status(live.STATE_STOPPED), False)
+    said = live_window.ended_line(over)
+    assert said == "Ended · 12:34 · 12 paragraphs · ≈ $0.11"
+    ended = live_window.ready(ended=said)
+    assert (ended.button, ended.line) == (live_window.BUTTON_START, said)
+    assert ended.tone == live_window.TONE_READY and live_window.shows_line(ended)
+    assert live_window.brief(ended) == "Ready"
+    failed = live_window.ready(ended="Failed · no sound", failed=True)
+    assert failed.tone == live_window.TONE_FAILED
+
+
+def test_the_last_sessions_are_the_live_rows_of_history_a_line_each():
+    import db
+
+    db.init_db()
+    rows = (
+        ("live 2026-12-27 10-00-00.txt", config.LIVE_MODEL, "Budget  review"),
+        ("talk.mp4", "gpt-4o-transcribe", "A recording"),
+        ("live 2026-12-28 18-02-00.txt", config.LIVE_MODEL, None),
+    )
+    for name, model, title in rows:
+        db.add_transcription(
+            filename=name,
+            source_type="audio",
+            model=model,
+            with_timestamps=True,
+            transcript=f"(0:01) Me: the text of {name}",
+            duration_minutes=23.4,
+            title=title,
+        )
+
+    sessions = live.past_sessions(5)
+    # Newest first, and only the live ones.
+    assert [one["filename"] for one in sessions] == [rows[2][0], rows[0][0]]
+    assert [one["title"] for one in sessions] == ["", "Budget  review"]
+    assert len(live.past_sessions(1)) == 1
+    assert live.past_text(sessions[1]["id"]).endswith(rows[0][0])
+    assert live.past_text(10_000) == ""
+
+    # When, for how long, and the title where there is one.
+    long = {"created_at": "2026-12-29 04:12:33", "minutes": 23.4, "title": "A  talk"}
+    assert live_window.past_line(long) == "29 Dec 04:12 · 23 min · A talk"
+    short = {"created_at": "2026-12-08 18:02:00", "minutes": 0.5, "title": ""}
+    assert live_window.past_line(short) == "8 Dec 18:02 · 30 s"
+
+
+def test_the_standing_window_is_the_one_asked_for_while_it_lives(monkeypatch):
+    started = []
+    monkeypatch.setattr(
+        live_window.subprocess,
+        "Popen",
+        lambda command, **options: started.append(command),
+    )
+
+    # None lives: it is started, to stay. The Live tab's button while no
+    # session runs asks for the same.
+    assert live_window.stand()
+    assert started[-1][-1] == "--stay"
+    assert live_window.show(None)
+    assert [command[-1] for command in started] == ["--stay", "--stay"]
+
+    # It lives: it is asked back, and no window of a session's own is opened
+    # beside it, neither by the session nor from the tab.
+    held = live.hold_window(None)
+    assert held is not None and live.hold_window(None) is None
+    assert live_window.stand() and live_window.show(None)
+    assert live_window.show(4242) and live_window.start()
+    assert len(started) == 2
+    assert not live.window_asked(4242)
+    assert live.window_asked(None) and not live.window_asked(None)
+
+    # A session's own window that was there before it leaves at its next look.
+    world = {"running": True, "status": _status()}
+    monkeypatch.setattr(live, "is_running", lambda: world["running"])
+    monkeypatch.setattr(live, "read_status", lambda: world["status"])
+    monkeypatch.setattr(live, "pause_asked", lambda: False)
+    own = object.__new__(live_window._Window)
+    own._session = 4242
+    assert own._look() is True
+
+    # A second one that is started all the same leaves and asks the first.
+    built = []
+    monkeypatch.setattr(live_window, "_Window", lambda *given: built.append(given))
+    assert live_window.main(["--stay"]) == 0
+    assert built == [] and live.window_asked(None)
+    held.close()
+    assert not live.window_is_up(None)
+
+
+def test_the_window_comes_up_with_the_app_unless_settings_says_no(monkeypatch):
+    import db
+
+    stood = []
+    monkeypatch.setattr(live_window, "stand", lambda: stood.append(True) or True)
+    monkeypatch.setattr(live_window, "_WINDOWS", True)
+    db.init_db()
+
+    assert live.chosen_settings().window_stay
+    assert live_window.with_the_app() and stood == [True]
+
+    db.set_preference(live.PREFERENCE_WINDOW_STAY, live.WINDOW_OFF)
+    assert not live.chosen_settings().window_stay
+    assert not live_window.with_the_app() and stood == [True]
+
+    # Where a session's sound cannot be captured there is nothing to start.
+    db.set_preference(live.PREFERENCE_WINDOW_STAY, live.WINDOW_ON)
+    monkeypatch.setattr(live_window, "_WINDOWS", False)
+    assert not live_window.with_the_app() and stood == [True]
+
+
+def test_start_in_the_window_starts_what_the_live_tab_would(monkeypatch):
+    import db
+
+    db.init_db()
+    db.set_preference(live.PREFERENCE_LANGUAGES, "sr, en")
+    db.set_preference(live.PREFERENCE_QUIET_STOP, "7")
+    asked = []
+    monkeypatch.setattr(live, "start_process", lambda *given: asked.append(given))
+    chosen = live.chosen_settings()
+
+    assert live_window.start_session() is None
+
+    # No key of its own (the settings'), the microphone listened to, and no
+    # window asked for: the one that stands shows the session.
+    assert asked == [
+        (
+            None,
+            ("sr", "en"),
+            chosen.keywords,
+            True,
+            chosen.delay,
+            chosen.who,
+            7.0,
+            False,
+            chosen.paragraph_pause,
+        )
+    ]
+
+
+def _standing_window(kept_open: bool = False):
+    """A standing window without a screen: what it would draw, open and shut."""
+    import queue
+
+    window = object.__new__(live_window._Window)
+    window._stays = window._idle = True
+    window._session = None
+    window._alive = object()
+    window._hidden = False
+    window._known = False
+    window._over_since = None
+    window._asked = False
+    window._starting = None
+    window._start_said = queue.Queue()
+    window._problem = ""
+    window._past = None
+    window._past_text = ""
+    window._past_shown = None
+    window._open = False
+    window._button = "button"
+    window._live = {"button": True}
+    drawn, opened = [], []
+
+    def draw(shown):
+        window._shown = shown
+        drawn.append(shown)
+
+    def set_open(open_, keep=True):
+        window._open = open_
+        opened.append((open_, keep))
+
+    window._draw = draw
+    window._set_open = set_open
+    window._follow_settings = lambda: None
+    window._fill = lambda status, anew=False: None
+    window._fill_past = lambda anew=False: None
+    window._stay_on_screen = lambda: (0, 0)
+    window._under_mouse = lambda: False
+    window._stored = lambda: (
+        {live_window.PREFERENCE_OPEN: live.WINDOW_ON} if kept_open else {}
+    )
+    return window, drawn, opened
+
+
+def test_the_standing_window_shows_a_session_and_offers_start_at_its_end(monkeypatch):
+    """The owner, 2026-12-29: it "stands as one row with a button for the
+    start"; after Stop "it takes long before a new session can be started";
+    and "when the transcript is open and I stop the session, it folds by
+    itself: if it is open, let it always be open"."""
+    world = {"running": False, "status": _status(live.STATE_STOPPED, pid=111)}
+    clock = [100.0]
+    monkeypatch.setattr(live, "is_running", lambda: world["running"])
+    monkeypatch.setattr(live, "read_status", lambda: world["status"])
+    monkeypatch.setattr(live, "pause_asked", lambda: False)
+    monkeypatch.setattr(live, "read_text", lambda path: "(0:01) Me: the text\n")
+    monkeypatch.setattr(live_window.time, "monotonic", lambda: clock[0])
+    window, drawn, opened = _standing_window()
+    window._open = True
+    refilled = []
+    window._refill = lambda: refilled.append(window._past and window._past["id"])
+
+    # Yesterday's status is still in the folder and nothing runs: Start.
+    assert window._look() is False
+    assert drawn[-1] == live_window.ready()
+
+    # A session comes up, whoever started it: it is shown, with Stop. The
+    # window was open and stays so: the transcript takes the list's place.
+    world.update(running=True, status=_status(pid=222))
+    assert window._look() is False
+    assert drawn[-1].button == live_window.BUTTON_STOP
+    assert (window._session, window._idle) == (222, False)
+    assert refilled == [None] and opened == []
+
+    # Stopped: Start is there at once, and how it ended is said under the row.
+    # Nothing shuts: the transcript of that session stays, to read and copy.
+    stopped = _status(live.STATE_STOPPED, pid=222)
+    world.update(running=False, status=stopped)
+    assert window._look() is False
+    said = live_window.ended_line(live_window.view(stopped, False))
+    assert window._idle
+    assert drawn[-1] == live_window.ready(past=True, ended=said)
+    assert drawn[-1].button == live_window.BUTTON_START
+    assert live_window.BUTTON_COPY in drawn[-1].controls
+    assert window._past["id"] == stopped["transcript"]
+    assert window._past_text == "(0:01) Me: the text"
+    assert refilled == [None, stopped["transcript"]] and opened == []
+
+    # The words stay for a few seconds, longer while the mouse is on the
+    # window; then the row alone says "Ready". The transcript is still there.
+    window._under_mouse = lambda: True
+    clock[0] += config.LIVE_WINDOW_END_SECONDS
+    window._look()
+    assert drawn[-1].line == said
+    window._under_mouse = lambda: False
+    clock[0] += config.LIVE_WINDOW_END_SECONDS
+    window._look()
+    assert drawn[-1] == live_window.ready(past=True)
+    assert window._open and opened == []
+
+    # Shut, it stays shut through the next session and its end.
+    window._open = False
+    window._past = None
+    world.update(running=True, status=_status(pid=333))
+    window._look()
+    assert window._session == 333 and drawn[-1].button == live_window.BUTTON_STOP
+    ended = _status(live.STATE_STOPPED, pid=333, message="No speech for 10 minutes.")
+    world.update(running=False, status=ended)
+    window._look()
+    assert window._idle and window._past is None and opened == []
+
+    # It ended by itself, which is news: the words stay, however long, until
+    # Start is pressed (or the window is hidden).
+    clock[0] += 3600
+    window._look()
+    assert "No speech for 10 minutes." in drawn[-1].line
+    assert drawn[-1].button == live_window.BUTTON_START
+
+    class _Thread:
+        def __init__(self, target, daemon):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(live_window.threading, "Thread", _Thread)
+    window._pressed()
+    assert drawn[-1] == live_window.ready(starting=True)
+
+
+def test_the_window_looks_sooner_while_something_is_waited_for():
+    """The owner, 2026-12-29: "why does it take so long to start a session"."""
+    window, _, _ = _standing_window()
+    window._shown = live_window.ready()
+    assert window._look_after() == config.LIVE_WINDOW_REFRESH_MS
+    # A start on its way, a session that connects, the last words after Stop.
+    window._starting = 12.0
+    assert window._look_after() == config.LIVE_WINDOW_QUICK_REFRESH_MS
+    window._starting = None
+    window._shown = live_window.view(_status(live.STATE_STARTING), True)
+    assert window._look_after() == config.LIVE_WINDOW_QUICK_REFRESH_MS
+    window._shown = live_window.view(_status(), True)
+    assert window._look_after() == config.LIVE_WINDOW_REFRESH_MS
+    window._asked = True
+    assert window._look_after() == config.LIVE_WINDOW_QUICK_REFRESH_MS
+    assert config.LIVE_WINDOW_QUICK_REFRESH_MS < config.LIVE_WINDOW_REFRESH_MS
+
+
+def test_start_in_the_standing_window_says_why_nothing_started(monkeypatch):
+    world = {"running": False, "status": None, "problem": "No sound device."}
+    monkeypatch.setattr(live, "is_running", lambda: world["running"])
+    monkeypatch.setattr(live, "read_status", lambda: world["status"])
+    monkeypatch.setattr(live, "pause_asked", lambda: False)
+    monkeypatch.setattr(live_window, "start_session", lambda: world["problem"])
+    threads = []
+
+    class _Thread:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def start(self):
+            threads.append(self.target)
+
+    monkeypatch.setattr(live_window.threading, "Thread", _Thread)
+    window, drawn, _ = _standing_window()
+
+    # A press on Start: on its way, and a second press starts nothing more.
+    window._pressed()
+    window._pressed()
+    assert len(threads) == 1
+    assert drawn[-1] == live_window.ready(starting=True)
+
+    # The start answers that nothing started: the row says why, with Start.
+    threads.pop()()
+    window._look()
+    assert drawn[-1] == live_window.ready(problem="No sound device.")
+
+    # The next press takes the words away; this time the session comes up.
+    world["problem"] = None
+    window._pressed()
+    assert drawn[-1] == live_window.ready(starting=True)
+    world.update(running=True, status=_status(pid=555))
+    threads.pop()()
+    window._look()
+    assert window._session == 555 and drawn[-1].button == live_window.BUTTON_STOP
+
+
+def test_the_standing_window_is_hidden_or_closed_whether_a_session_runs_or_not():
+    # Its menu offers both: hidden it comes back with the shortcut, closed
+    # with the Live tab's button or the next start of the app.
+    lines = live_window.menu_lines(True, False, "Ctrl+Shift+Space", False, stays=True)
+    assert lines[2:] == [
+        (live_window.MENU_HIDE, "Ctrl+Shift+Space", False),
+        (live_window.MENU_CLOSE, "", False),
+        (live_window.MENU_RESET, "", False),
+    ]
+    bare = live_window.menu_lines(True, False, "", True, stays=True)
+    assert [line[0] for line in bare[2:]] == [
+        live_window.MENU_CLOSE,
+        live_window.MENU_RESET,
+    ]
+
+    hint = live_window.close_hint("Ctrl+Shift+Space", False, stays=True)
+    assert hint.startswith("Hide") and "Ctrl+Shift+Space" in hint
+    assert "Live tab opens it again" in live_window.close_hint("", False, stays=True)
+
+    # ✕ hides it while the shortcut can show it again, also with no session.
+    done = []
+    window, _, _ = _standing_window()
+    window._hide = lambda: done.append("hidden")
+    window._hides = lambda: True
+    window._closed()
+    assert done == ["hidden"]

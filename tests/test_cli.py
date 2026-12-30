@@ -2,7 +2,10 @@
 
 import argparse
 import json
+import os
 import signal
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1459,3 +1462,30 @@ def test_live_takes_the_pause_that_ends_a_paragraph_from_the_settings_or_the_opt
     )
     _call(capsys, "live", "--detach", "--paragraph-pause", "2.5")
     assert started == [["--quiet", "--max-minutes=240", "--paragraph-pause=2.5"]]
+
+
+def test_a_live_session_does_not_load_what_only_a_recording_needs(tmp_path):
+    # Whoever pressed Start waits while the session's process loads this
+    # module: OpenAI's library alone was 1.7 of its 2.3 seconds (2026-12-29).
+    # In a process of its own: here the other tests have loaded everything.
+    code = (
+        "import sys, cli; "
+        "print([name for name in ('openai', 'transcribe', 'vision', 'pydub') "
+        "if name in sys.modules])"
+    )
+    folders = {name: str(tmp_path) for name in ("DATA_DIR", "TEMP_DIR", "UPLOAD_DIR")}
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=config.BASE_DIR,
+        env={**os.environ, **folders},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert done.stdout.strip() == "[]", done.stderr
+
+    # What is left out is there as soon as a command uses it.
+    assert cli.runs.source_type(Path("meeting.mkv")) == "video"
+    assert callable(cli.titles.title_saved)

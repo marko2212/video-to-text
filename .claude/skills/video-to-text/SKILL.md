@@ -139,14 +139,21 @@ finished stretch of speech to a text file, a second or two after it was said. It
    `--no-keywords` gives none. Tell the user in a sentence or two that it is listening and where the
    text goes (`session.transcript`), that a small window on their screen shows it: one
    short row with two thin bars for how loud the two sides are, Copy all (and Mark,
-   only when they switched it on), Transcript ∨ (the whole transcript drops down under
-   the row, as wide as the row until it is pulled wider; to read back, select with the
-   mouse and copy; open, the window is pulled larger or smaller by any side or corner),
-   a pause sign and a soft red square to stop, and a menu at the three dots beside ✕
+   only when they switched it on), an arrow (the whole transcript drops down under
+   the row, as wide as the row; to read back, select with the mouse and copy; open,
+   the window is pulled larger or smaller by any side or corner, and the next time it
+   comes up as wide as its row again),
+   a pause sign and a soft red square to stop, and a menu at the three dots at the
+   row's left end
    or at a click with the right button on the row (out of screenshots or not, the Mark
    button, hide, size and place), that the
    window is left out of screenshots and screen sharing and is hidden and shown again
-   with a shortcut (`Ctrl+Shift+Space` unless they set another), that it ends by itself after `session.quiet_stop_minutes` minutes
+   with a shortcut (`Ctrl+Shift+Space` unless they set another; **Show the small window**
+   on the page's Live tab brings a hidden or closed one back too; where the app
+   was started, the same window may already stand there with a green Start in the
+   red square's place: the session is shown in that one, and after its end the
+   window goes back to the row with Start, where its arrow lists the last
+   sessions), that it ends by itself after `session.quiet_stop_minutes` minutes
    without speech, that it costs about $1 per hour of speech and nothing in silence, and
    that the other side should be told.
 

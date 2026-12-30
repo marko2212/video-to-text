@@ -2,18 +2,26 @@
 
 A meeting's transcript runs in a process nobody sees (:mod:`live`): started
 from the page it outlives the browser tab, started by an agent it has no page
-at all. This window is the sign that this computer is listening. What is
+at all. This window is the sign that this computer is listening. Since
+2026-12-29 it also comes up with the app and stands there while no session
+runs, as one row with Start in Stop's place (the owner, 2026-12-28: "once I
+start this program, this tool appears at once, only it does not start the
+live transcript, it lets me start it"); it shows every session that runs,
+however it was started, goes back to that row once the session is over, and
+its arrow then lists the last sessions History keeps. What is
 always there is one short row (the owner, 2026-12-07: "the main menu very
-short"): a dot, for how long, how loud each side is, a mark for this moment
-(when Settings gives it one), "Copy all", "Transcript ∨", Pause and Resume,
-Stop and ✕, all at the right; a line under it only when something is the
-matter. "Transcript ∨" drops the whole transcript down under the row, in a
-wider window that grows to the left, so that nothing in the row moves (the
-owner, 2026-12-07 23:50): who said what and when, to read back, select and
-copy without going to the browser. Opened, the window is pulled wider,
-narrower, taller or lower with the mouse, by any of its sides and corners as
-any window is, and comes back that size. A click with the right button on
-the row opens a small menu with what Settings holds for the window (out of
+short"): three dots for the menu, a dot, for how long, how loud each side
+is, a mark for this moment (when Settings gives it one), "Copy all", an
+arrow, Pause and Resume, Stop and ✕, all at the right; a line under it only
+when something is the matter. The arrow drops the whole transcript down
+under the row, in a window as wide as the row, so that nothing in the row
+moves (the owner, 2026-12-07 23:50): who said what and when, to read back,
+select and copy without going to the browser. Opened, the window is pulled
+wider, narrower, taller or lower with the mouse, by any of its sides and
+corners as any window is; wider, it grows to the left and stays so for that
+session, and the next time it comes up as wide as its row again, as high as
+it was left. The three dots, or a click with the right button on the row,
+open a small menu with what Settings holds for the window (out of
 screenshots or not, the Mark button), hiding it, and its size and place.
 It is grey, a little see-through, with rounded corners and rounded buttons.
 It stays on top of the other windows, is left out of screenshots and screen
@@ -22,8 +30,9 @@ dragged to wherever it is not in the way (it comes back there the next
 time), and is hidden and shown again with a shortcut that works from any
 program (:mod:`hotkey`).
 
-It is a process of its own, started by the session's process (``cli.py
-live``) and tied to it only through the session's state folder: it reads the
+It is a process of its own, started by the page as the app starts (the
+one that stands) or by the session's process (``cli.py live``, where none
+stands), and tied to a session only through the session's state folder: it reads the
 status (:func:`live.read_status`) and asks for a stop, a pause or a mark the
 way any other process does (:func:`live.request_stop`). So a fault in a window
 cannot end a meeting's transcript. What it shows is decided by :func:`view`,
@@ -40,6 +49,8 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import db
@@ -60,6 +71,8 @@ from config import (
     LIVE_WINDOW_MARGIN,
     LIVE_WINDOW_MENU_AWAY_SECONDS,
     LIVE_WINDOW_OPACITY,
+    LIVE_WINDOW_PAST_SESSIONS,
+    LIVE_WINDOW_QUICK_REFRESH_MS,
     LIVE_WINDOW_REFRESH_MS,
     LIVE_WINDOW_START_SECONDS,
     LIVE_WINDOW_TEXT_LEAST_LINES,
@@ -77,9 +90,31 @@ TONE_WARNING = "warning"
 TONE_PAUSED = "paused"
 TONE_ENDED = "ended"
 TONE_FAILED = "failed"
+# No session runs: the window that stands with the app offers to start one.
+TONE_READY = "ready"
 
 BUTTON_STOP = "Stop"
 BUTTON_CLOSE = "Close"
+# What stands in Stop's place while no session runs, in the window that
+# stands with the app; and what that window's row then says in place of a
+# time (as many letters as "12:34" has, so the row is as wide either way).
+BUTTON_START = "Start"
+TITLE_READY = "Ready"
+# What the row says in the time's place while a session connects: a time too,
+# so the row is as wide as it will be (it said "Live transcript" until
+# 2026-12-29, and the window was wider for those seconds; the owner: "only for
+# a moment it shows Live transcript and the panel is somehow wider, then it
+# goes back to the usual narrower one. I do not know what for").
+TITLE_CONNECTING = "0:00"
+# What the hints say of Start and of the arrow while no session runs, and
+# what the part under the row then shows: the last sessions History keeps,
+# and above one of them the way back to the list.
+HINT_START = "Start a live transcript · as the Live tab's Settings say"
+HINT_PAST = "Show the last sessions"
+HINT_PAST_SHUT = "Shut the last sessions"
+PAST_HEAD = "Last sessions"
+PAST_NONE = "No live session is in History yet."
+PAST_BACK = "‹ Last sessions"
 # The small buttons of the row. Pause and Resume share a place.
 BUTTON_PAUSE = "Pause"
 BUTTON_RESUME = "Resume"
@@ -88,14 +123,16 @@ BUTTON_COPY = "Copy all"
 # What Copy all says while some of the opened transcript is selected: it
 # copies that part.
 BUTTON_COPY_PART = "Copy part"
-# The button that opens the whole transcript under the window's lines, and
-# what it says while that is open: one name with an arrow that turns, as on
-# anything that drops down ("Show all" and "Show less" did not look like the
-# same button; the owner, 2026-12-07).
-# The arrow is a hollow one since 2026-12-07 23:17 ("let it be empty, it
-# then shows more clearly what it belongs to"); before, ▼ and ▲.
-BUTTON_OPEN = "Transcript ∨"
-BUTTON_SHUT = "Transcript ∧"
+# The button that opens the whole transcript under the window's row, and what
+# it is called while that is open (the hint over it says so). On it stands
+# one large arrow and no word: down while the transcript is shut, up while it
+# is open (the owner, 2026-12-28: the button with the word "is somehow too
+# large, it takes room; I would put only one large arrow that shows whether
+# something is folded or spread"). Until then it said "Transcript ∨", a small
+# hollow arrow after the word (2026-12-07: "Show all" and "Show less" did not
+# look like the same button; ▼ and ▲ before 23:17).
+BUTTON_OPEN = "Open the transcript"
+BUTTON_SHUT = "Shut the transcript"
 # What the buttons of the short row show in place of their names: signs, as
 # on any player, so that the row stays short.
 # The three dots open the window's menu, as a click with the right button on
@@ -107,12 +144,15 @@ _FACES = {
     BUTTON_RESUME: "▶",
     BUTTON_STOP: "■",
     BUTTON_MENU: "⋮",
+    BUTTON_OPEN: "∨",
+    BUTTON_SHUT: "∧",
 }
 # What a button too narrow for what it has to say shows instead ("Not done"
 # on the pause sign).
 _FACE_FAILED = "!"
-# The arrows a button's words can end with ("Transcript ∨"), and which way
-# each points: down, up.
+# The arrows, and which way each points: down, up. One stands alone in its
+# button (the one that opens the transcript); a button's words can end with
+# one too ("More ∨"), which is then drawn small beside them.
 _ARROWS = {"∨": 1, "∧": -1}
 # The signs are drawn into the buttons' pictures, not written: a letter's
 # place in its line is the font's business, and the pause sign written as a
@@ -131,14 +171,20 @@ _PAUSE_BAR = 0.26
 _PAUSE_GAP = 0.5
 _GO_ON_WIDE = 0.9
 _GO_ON_RIGHT = 0.08
-# Of a sign's height: how wide an arrow is, how high, how thick its line,
-# how far it stands from the words it follows, and how far under the
-# button's middle (where the middle of the letters is).
+# Of a sign's height: how wide an arrow beside words is, how high, how thick
+# its line, how far it stands from the words it follows, and how far under
+# the button's middle (where the middle of the letters is).
 _ARROW_WIDE = 0.62
 _ARROW_HIGH = 0.31
 _ARROW_LINE = 0.11
 _ARROW_GAP = 0.45
 _ARROW_LOW = 0.1
+# The same for an arrow that stands alone in its button: a large one, in the
+# button's middle (the owner, 2026-12-28: "one large arrow"; larger still
+# with its button on 2026-12-29: 1.4, 0.66 and 0.18 before).
+_ARROW_ALONE_WIDE = 1.7
+_ARROW_ALONE_HIGH = 0.8
+_ARROW_ALONE_LINE = 0.2
 # Of a sign's height: the radius of each of the three dots, and how far the
 # outer two are from the middle one. And how wide their button is, of its
 # height.
@@ -180,6 +226,8 @@ _TITLE_LEAD = "Live transcript "
 # what was kept until 2026-12-07 and is read where no corner is kept yet).
 # Whether the whole transcript was open in it when it was last used, and how
 # large it was pulled with the mouse while open: "width,height" in pixels.
+# Only the height is taken back at the next opening (`sized`): the window
+# always comes up as wide as its row (the owner, 2026-12-28).
 PREFERENCE_CORNER = "live_window_corner"
 PREFERENCE_AT = "live_window_at"
 PREFERENCE_OPEN = "live_window_open"
@@ -208,6 +256,11 @@ _WHO_COLOURS = {
 # the words of a turn that is not final yet.
 STYLE_TIME = "time"
 STYLE_TAIL = "tail"
+# A line of the opened part that is clicked: one of the last sessions, the
+# way back to their list.
+STYLE_LINK = "link"
+_PAST_TAG = "past-{}"
+_PAST_BACK_TAG = "past-back"
 # The dot, and the second line, by tone. A listening dot is red, as on any
 # recorder, and changes shade with every look at the status: a window that
 # has stopped looking shows it by standing still.
@@ -220,6 +273,7 @@ _DOT = {
     TONE_PAUSED: ("#f5a524", "#f5a524"),
     TONE_ENDED: ("#8b949e", "#8b949e"),
     TONE_FAILED: ("#ff4d4f", "#ff4d4f"),
+    TONE_READY: ("#8b949e", "#8b949e"),
 }
 _LINE = {
     TONE_WAITING: "#c9c9ce",
@@ -228,11 +282,14 @@ _LINE = {
     TONE_PAUSED: "#f5c56b",
     TONE_ENDED: "#c9c9ce",
     TONE_FAILED: "#ff9b9b",
+    TONE_READY: "#c9c9ce",
 }
 # Stop, and Close after the end: the button, the button under the mouse, its
 # sign or word. A soft red (the owner, 2026-12-07 23:17: "a little gentler,
 # pastel"; it was #d1373a).
 _STOP_COLOURS = ("#d9797b", "#e38f91", "#ffffff")
+# Start: a soft green, as soft as Stop's red.
+_START_COLOURS = ("#5f9f78", "#72b28b", "#ffffff")
 _CLOSE_COLOURS = ("#4c4c50", "#5b5b60", "#f5f5f6")
 # The small buttons: their background, their text, and the text of one that
 # cannot be pressed just now; then the line around each and its background
@@ -303,6 +360,9 @@ _CF_UNICODETEXT = 13
 _GMEM_MOVEABLE = 0x0002
 _CLIPBOARD_TRIES = 10
 _CLIPBOARD_RETRY_SECONDS = 0.02
+# Whether this is Windows: a session's sound capture is Windows' own, so the
+# window with Start comes up with the app only there.
+_WINDOWS = os.name == "nt"
 
 
 @dataclass(frozen=True)
@@ -458,6 +518,101 @@ def view(status: dict[str, Any] | None, running: bool) -> View:
     )
 
 
+def ready(
+    starting: bool = False,
+    problem: str = "",
+    past: bool = False,
+    ended: str = "",
+    failed: bool = False,
+) -> View:
+    """Decide what the window that stands with the app shows while no session runs.
+
+    Args:
+        starting: Start was pressed and the session is not up yet.
+        problem: Why the last press on Start started nothing; empty when it
+            did, or was not pressed.
+        past: One of the last sessions is open under the row.
+        ended: How the session that was just over ended (`ended_line`), for
+            as long as that is to be said; else empty.
+        failed: That session failed.
+
+    Returns:
+        The row with Start in Stop's place, and a line under it only while a
+        start is on its way or has failed, or to say how the last session
+        ended. Start can be pressed as soon as a session is over (the owner,
+        2026-12-29: after Stop "it takes long before a new session can be
+        started"; it came back after eight seconds before). The arrow can
+        always be pressed (it lists the last sessions), "Copy all" while one
+        of them is open.
+    """
+    controls = (BUTTON_OPEN, BUTTON_COPY) if past else (BUTTON_OPEN,)
+    if starting:
+        return View(TONE_READY, TITLE_READY, "Starting…", "", controls=controls)
+    if problem:
+        return View(TONE_FAILED, TITLE_READY, problem, BUTTON_START, controls=controls)
+    tone = TONE_FAILED if ended and failed else TONE_READY
+    return View(tone, TITLE_READY, ended, BUTTON_START, controls=controls)
+
+
+def ended_line(shown: View) -> str:
+    """Say in one line how a session ended, for the row with Start.
+
+    Args:
+        shown: What :func:`view` gives for the session that is over.
+
+    Returns:
+        ``Ended · 8:32 · 12 paragraphs · ≈ $0.11``: what the row and the line
+        under it say in a window that stays on the session's end.
+    """
+    return f"{brief(shown)} · {shown.line}"
+
+
+def ended_session(status: dict[str, Any]) -> dict[str, Any]:
+    """Describe the session that was just over the way a past one is described.
+
+    For the transcript that stays open under the row when its session ends
+    (History may not have its row yet).
+
+    Args:
+        status: What the session last said about itself.
+
+    Returns:
+        As one of :func:`live.past_sessions`, with the session's transcript
+        file in place of a History row.
+    """
+    return {
+        "id": str(status.get("transcript") or ""),
+        "title": "",
+        "created_at": str(status.get("started_at") or ""),
+        "minutes": (status.get("seconds") or 0) / 60,
+        # Its text is read from its end, as it was while the session ran.
+        "from_end": True,
+    }
+
+
+def past_line(session: dict[str, Any]) -> str:
+    """Say one of the last sessions in a line: when, for how long, its title.
+
+    Args:
+        session: One of :func:`live.past_sessions`.
+
+    Returns:
+        ``29 Dec 04:12 · 23 min · The title``; without the title where the
+        session has none (its file is named by the same date).
+    """
+    created = str(session.get("created_at") or "")
+    try:
+        at = datetime.strptime(created, "%Y-%m-%d %H:%M:%S")
+        when = f"{at.day} {at:%b %H:%M}"
+    except ValueError:
+        when = created
+    parts = [when, _span((session.get("minutes") or 0) * 60)]
+    title = " ".join(str(session.get("title") or "").split())
+    if title:
+        parts.append(title)
+    return " · ".join(part for part in parts if part)
+
+
 def small_buttons(mark: bool) -> dict[str, int]:
     """Return the small buttons the window draws, with how wide each is.
 
@@ -473,9 +628,12 @@ def small_buttons(mark: bool) -> dict[str, int]:
         characters. All of them stand in the short row that is always
         there, from the left: Mark, Copy all, the one that opens the
         transcript, Pause (the owner, 2026-12-07 23:50: Copy all "in the
-        row, between Transcript and the loudness").
+        row, between Transcript and the loudness"). The arrow's button is
+        twice as wide as Pause: it is the one reached for most in a call
+        (the owner, 2026-12-29: "enlarge the button that folds the
+        transcript"; as wide as Pause for a day, 12 with the word on it).
     """
-    widths = {BUTTON_PAUSE: 4, BUTTON_MARK: 7, BUTTON_COPY: 10, BUTTON_OPEN: 12}
+    widths = {BUTTON_PAUSE: 4, BUTTON_MARK: 7, BUTTON_COPY: 10, BUTTON_OPEN: 8}
     if not mark:
         del widths[BUTTON_MARK]
     return widths
@@ -494,14 +652,15 @@ def brief(shown: View) -> str:
 
     Returns:
         Only for how long, while a session runs (the dot's colour, the pause
-        sign and the line under the row say the rest); the whole title
-        before a session is up; after it is over, how it ended without
-        "Live transcript" before it ("Ended · 8:32").
+        sign and the line under the row say the rest); "0:00" before a
+        session is up, so the row is as wide then as it will be (the line
+        under it says that it connects); after it is over, how it ended
+        without "Live transcript" before it ("Ended · 8:32").
     """
     if shown.over:
         return shown.title.removeprefix(_TITLE_LEAD).capitalize()
     if shown.tone == TONE_WAITING:
-        return shown.title
+        return TITLE_CONNECTING
     return shown.title.rsplit(" · ", 1)[-1]
 
 
@@ -515,8 +674,11 @@ def shows_line(shown: View) -> bool:
         False while a session simply listens: the newest words are in the
         transcript the row's button opens, and the row is to stay short.
         True whenever the line says what is the matter (connecting, paused,
-        a warning, the last words being finished, how it ended).
+        a warning, the last words being finished, how it ended). While no
+        session runs, only when a start is on its way or has failed.
     """
+    if shown.tone == TONE_READY:
+        return bool(shown.line)
     return shown.tone != TONE_LISTENING or not shown.button
 
 
@@ -636,25 +798,30 @@ def sign(
             other), an arrow down or up (two lines that meet).
         width: The button's width in pixels.
         height: Its height.
-        middle: Where an arrow's middle is, from the button's left side (see
-            `beside`); the button's middle when not given. The other signs
-            are always in the middle.
+        middle: Where the middle of an arrow beside words is, from the
+            button's left side (see `beside`). Not given, the arrow stands
+            alone: a large one in the button's middle. The other signs are
+            always in the middle.
 
     Returns:
         The button's rows; in each, from 0 for a pixel the sign leaves alone
-        to 1 for one it covers. The bars, the square and the dots are as far
-        from the left as from the right and from the top as from the bottom,
-        to the pixel; the triangle stands a little to the right, where the
-        eye takes its middle to be; an arrow a little under the middle,
-        where the middle of the letters beside it is.
+        to 1 for one it covers. The bars, the square, the dots and an arrow
+        alone are as far from the left as from the right and from the top
+        as from the bottom, to the pixel; the triangle stands a little to
+        the right, where the eye takes its middle to be; an arrow beside
+        words a little under the middle, where the middle of the letters is.
     """
     tall = _sign_tall(height)
     top = (height - tall) // 2
     if name in _ARROWS:
-        across = width / 2 if middle is None else middle
-        down = height / 2 + tall * _ARROW_LOW
-        half, high = tall * _ARROW_WIDE / 2, tall * _ARROW_HIGH / 2
-        line = max(1.3, tall * _ARROW_LINE) / 2
+        if middle is None:
+            across, down = width / 2, height / 2
+            shares = (_ARROW_ALONE_WIDE, _ARROW_ALONE_HIGH, _ARROW_ALONE_LINE)
+        else:
+            across, down = middle, height / 2 + tall * _ARROW_LOW
+            shares = (_ARROW_WIDE, _ARROW_HIGH, _ARROW_LINE)
+        half, high = tall * shares[0] / 2, tall * shares[1] / 2
+        line = max(1.3, tall * shares[2]) / 2
         tip = down + _ARROWS[name] * high
         ends = down - _ARROWS[name] * high
 
@@ -831,13 +998,14 @@ def popup_under(
         gap: How far from the button, in pixels.
 
     Returns:
-        The menu's upper left corner: under the button, its right side in
-        line with the button's, as a menu drops from its button anywhere;
-        over the button where there is no room under it. All of it on the
-        screens.
+        The menu's upper left corner: under the button, its left side in
+        line with the button's, as a menu drops from a button at the left
+        end of a row (the dots stood at the right end until 2026-12-28, and
+        the right sides were in line); over the button where there is no
+        room under it. All of it on the screens.
     """
     left, top, right, bottom = desktop
-    x = max(left, min(box[2] - size[0], right - size[0]))
+    x = max(left, min(box[0], right - size[0]))
     y = box[3] + gap
     if y + size[1] > bottom:
         y = box[1] - gap - size[1]
@@ -845,7 +1013,7 @@ def popup_under(
 
 
 def menu_lines(
-    private: bool, mark: bool, key: str, running: bool
+    private: bool, mark: bool, key: str, running: bool, stays: bool = False
 ) -> list[tuple[str, str, bool]]:
     """Return what the window's menu offers.
 
@@ -855,6 +1023,7 @@ def menu_lines(
         key: The shortcut that hides and shows it, as it is written; empty
             when there is none, or Windows did not take it.
         running: Whether the session still runs.
+        stays: Whether this is the window that stands with the app.
 
     Returns:
         A line each: what it says, what stands beside it (the shortcut), and
@@ -862,32 +1031,42 @@ def menu_lines(
         holds too (the owner, 2026-12-07 23:50: "some options from the
         settings directly here from the menu"); then hiding the window, or
         closing it where nothing would bring it back; then its size and
-        place as they were at first.
+        place as they were at first. The window that stands with the app
+        offers both: hidden it comes back with the shortcut, closed with
+        the Live tab's button or the next start of the app.
     """
-    leave = (MENU_HIDE, key, False) if key and running else (MENU_CLOSE, "", False)
+    leave = [(MENU_HIDE, key, False) if key and running else (MENU_CLOSE, "", False)]
+    if stays:
+        leave = [(MENU_HIDE, key, False)] if key else []
+        leave.append((MENU_CLOSE, "", False))
     return [
         (MENU_PRIVATE, "", private),
         (MENU_MARK, "", mark),
-        leave,
+        *leave,
         (MENU_RESET, "", False),
     ]
 
 
-def close_hint(key: str, running: bool) -> str:
+def close_hint(key: str, running: bool, stays: bool = False) -> str:
     """Return what the window says of ✕ when the mouse rests on it.
 
     Args:
         key: The shortcut that hides and shows the window; empty for none.
         running: Whether the session still runs.
+        stays: Whether this is the window that stands with the app.
 
     Returns:
-        That the shortcut shows the window again, where it is only hidden;
-        else that it closes (the session goes on).
+        That the shortcut shows the window again, where it is only hidden,
+        and that the Live tab does too (its "Show the small window"); else
+        that it closes (the session goes on). The window that stands with
+        the app says the same whether a session runs or not.
     """
-    if not running:
+    if stays and not key:
+        return "Close the window · the Live tab opens it again"
+    if not running and not stays:
         return "Close"
     if key:
-        return f"Hide · {key} shows it again"
+        return f"Hide · {key} or the Live tab shows it again"
     return "Close the window · the session goes on"
 
 
@@ -902,20 +1081,25 @@ def sized(
     Args:
         stored: What it was pulled to with the mouse last, as
             ``"width,height"``; ``None`` or anything else when not known.
-        natural: The size its own parts ask for.
+        natural: The size it has when nothing is kept: as wide as its row
+            (or as it was pulled in this session), as high as its parts ask.
         least: The smallest it can be: its short row's width, and a few lines
             of the transcript.
         most: The largest: all screens together.
 
     Returns:
-        The stored size, else the natural one, neither smaller than the
-        least nor larger than the most.
+        The natural width with the stored height (the natural height when
+        none is kept), neither smaller than the least nor larger than the
+        most. The stored width is not taken back: the window comes up as
+        wide as its row every time, with no empty room beside the buttons
+        (the owner, 2026-12-28; a kept width under the width the row has
+        while a session connects had left the window that wide for good).
     """
     try:
-        width, height = (int(part) for part in (stored or "").split(","))
+        _, height = (int(part) for part in (stored or "").split(","))
     except ValueError:
-        width, height = natural
-    return fitted((width, height), least, most)
+        height = natural[1]
+    return fitted((natural[0], height), least, most)
 
 
 def fitted(
@@ -1039,14 +1223,119 @@ def belongs(status: dict[str, Any], session: int | None) -> bool | None:
     return None if writer is None else writer == session
 
 
-def start() -> bool:
-    """Open the window for the session this process is about to run.
+def show(session: int | None) -> bool:
+    """Bring the small window back on the screen, from another process.
+
+    For the Live tab's "Show the small window": ✕ and the shortcut hide the
+    window, and whoever does not remember the shortcut had no way back short
+    of stopping the session (the owner, 2026-12-28: "I practically lose that
+    window and can never use it again"). A window that lives is asked to show
+    itself and does so at its next look; where none lives (closed, never
+    started, switched off in Settings) one is started.
+
+    Args:
+        session: The running session's process id, as its status says it;
+            ``None`` while no session runs (the window that stands with the
+            app is then the one to show).
+
+    Returns:
+        False only when no window lives and a new one could not be started.
+    """
+    if session is None or live.window_is_up(None):
+        return stand()
+    if live.window_is_up(session):
+        live.request_window(session)
+        return True
+    return start(session)
+
+
+def stand() -> bool:
+    """Open the window that stands with the app, or ask it back on the screen.
+
+    It offers Start while no session runs and shows every session that does,
+    however it was started. One that lives already, shown or hidden, is asked
+    to show itself.
+
+    Returns:
+        False only when none lives and a new one could not be started.
+    """
+    if live.window_is_up(None):
+        live.request_window(None)
+        return True
+    return _open("--stay")
+
+
+def with_the_app() -> bool:
+    """Open the standing window as the app starts, where Settings asks for it.
+
+    Returns:
+        True when the window is there, or on its way. False where Settings
+        switched it off, where it could not be started, and where sessions
+        cannot run at all (the sound capture is Windows').
+    """
+    if not _WINDOWS or not live.chosen_settings().window_stay:
+        return False
+    return stand()
+
+
+def start_session() -> str | None:
+    """Start a live session as the Live tab's Start does, with what Settings keeps.
+
+    What Start in the standing window calls: the languages, the names and
+    terms, the delay, the labels for who spoke, the quiet minutes and the
+    pause that ends a paragraph are those the Live tab's Settings box keeps;
+    the microphone is listened to (the page's box for it holds for the page
+    only). No window is asked for: the one that stands shows the session.
+
+    Returns:
+        ``None`` once the session is up; otherwise what stopped it from
+        starting (see :func:`live.start_detached`).
+    """
+    chosen = live.chosen_settings()
+    return live.start_process(
+        None,
+        chosen.languages,
+        chosen.keywords,
+        True,
+        chosen.delay,
+        chosen.who,
+        chosen.quiet_stop_minutes,
+        False,
+        chosen.paragraph_pause,
+    )
+
+
+def start(session: int | None = None) -> bool:
+    """Open the window for a session.
+
+    Where the window that stands with the app lives, it is the one that
+    shows the session: it is asked back on the screen and no other is opened.
+
+    Args:
+        session: The session's process id; not given, the session is the one
+            this process is about to run.
 
     Returns:
         False when the window's process could not be started; the session
         goes on without it.
     """
-    command = [sys.executable, str(BASE_DIR / "live_window.py"), str(os.getpid())]
+    if live.window_is_up(None):
+        live.request_window(None)
+        return True
+    return _open(str(os.getpid() if session is None else session))
+
+
+def _open(argument: str) -> bool:
+    """Start the window's process.
+
+    Args:
+        argument: A session's process id, or ``--stay`` for the window that
+            stands with the app.
+
+    Returns:
+        False when the process could not be started.
+    """
+    command = [sys.executable, str(BASE_DIR / "live_window.py"), argument]
     # No console window, and a process group of its own: Ctrl+C in the
     # session's terminal ends the session, which the window then shows.
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
@@ -1772,16 +2061,53 @@ class _Menu(_Popup):
 class _Window:
     """The window on the screen: a short row, the transcript under it."""
 
-    def __init__(self, tk: Any, session: int | None) -> None:
+    # One session's own window, unless `__init__` is told otherwise.
+    _stays = False
+    _idle = False
+    _starting: float | None = None
+    # How the session that was just over ended, said under the row with
+    # Start: the words, whether it failed, whether it is news (it ended by
+    # itself or failed, and stays until Start, ✕ or the shortcut), and since
+    # when it has been there.
+    _ended = ""
+    _ended_failed = False
+    _ended_news = False
+    _ended_since = 0.0
+
+    def __init__(
+        self,
+        tk: Any,
+        session: int | None,
+        alive: Any | None = None,
+        stays: bool = False,
+    ) -> None:
         """Build the window and take the first look.
 
         Args:
             tk: The ``tkinter`` module.
             session: The process id of the session this window is for;
                 ``None`` for whichever session is running.
+            alive: The file that says this session's window lives here, held
+                already (see `main`); taken at the first look when not given.
+            stays: This is the window that stands with the app: it offers
+                Start while no session runs, shows every session that does,
+                and goes back to its row with Start when one is over.
         """
         self._tk = tk
         self._session = session
+        self._stays = stays
+        # The standing window while no session is shown in it: the row with
+        # Start. Since when a start is on its way, what its thread answered
+        # (the thread touches nothing of Tk), and why the last one failed.
+        self._idle = stays
+        self._starting: float | None = None
+        self._start_said: queue.Queue[str | None] = queue.Queue()
+        self._problem = ""
+        # Which of the last sessions is open under the row, with its text;
+        # nothing while their list is. And what of them is drawn now.
+        self._past: dict[str, Any] | None = None
+        self._past_text = ""
+        self._past_shown: tuple[Any, ...] | None = None
         self._opened = time.monotonic()
         self._known = False
         self._over_since: float | None = None
@@ -1797,6 +2123,10 @@ class _Window:
         # Taken off the screen with the shortcut or ✕ (the session goes on,
         # and so does this process, to be shown again).
         self._hidden = False
+        # The file that says this session's window lives here, held for as
+        # long as the process does: the page asks a window that lives to
+        # show itself, and starts one where none does (`show`).
+        self._alive = alive
         # Whether Windows was last told to leave the window out of captures.
         self._private: bool | None = None
         # The whole transcript under the short row: whether it is open, what
@@ -1831,12 +2161,15 @@ class _Window:
         self._size: tuple[int, int] | None = None
         self._least = (0, 0)
         self._pull: tuple[int, int, int, int, int, int, int, int] | None = None
-        # Whether that size was pulled with the mouse (now or in an earlier
-        # session). Not pulled, the opened window follows its row's width, in
-        # and out: opened while the row still says "Live transcript", it got
-        # that row's width and kept it once the row said only "0:06" (the
-        # owner, 2026-12-15: it is to come up as narrow as it can be pulled).
-        self._by_hand = False
+        # How wide the opened window was pulled with the mouse in this
+        # session; nothing while it was not, or was pulled back to its row.
+        # Not pulled, it is as wide as its row, in and out: opened while the
+        # row still says "Live transcript", it got that row's width and kept
+        # it once the row said only "0:06" (the owner, 2026-12-15: it is to
+        # come up as narrow as it can be pulled). A width from an earlier
+        # session is not taken back (2026-12-28: "as wide as the tools take,
+        # no empty room"; see `sized`).
+        self._wide_by_hand: int | None = None
         # The buttons' pictures (see `rounded` and `signed`), each made
         # once; and for each button its width, its colours, the sign drawn
         # on it with the sign's colour, its picture and its picture under
@@ -1919,8 +2252,9 @@ class _Window:
             top, text="✕", bg=_BACKGROUND, fg=_FAINT, cursor="hand2", padx="4p"
         )
         hide.bind("<Button-1>", lambda _: self._closed())
-        # The three dots beside it: the window's menu, for whoever does not
-        # think of the right button. Flat as ✕ is, lighter under the mouse.
+        # The three dots: the window's menu, for whoever does not think of
+        # the right button. Flat as ✕ is, lighter under the mouse. At the
+        # row's other end (see where the row is placed, further down).
         self._dots = self._pill(top, round(self._tall * _DOTS_WIDE), self._menu_pressed)
         self._shade(self._dots, _BACKGROUND, _SMALL_HOVER, _BACKGROUND)
         self._enable(self._dots, True, face(BUTTON_MENU), _FAINT)
@@ -1956,19 +2290,23 @@ class _Window:
             self._small[name] = self._pill(
                 top, self._wide[name], lambda name=name: self._small_pressed(name)
             )
-        # The row, from the right: ✕ and the three dots; the two that are
-        # alike and belong together, Stop and Pause; the button that opens
-        # the transcript; Copy all (and Mark, see `_set_mark`); how loud,
-        # for how long, the dot. So it reads:
-        # ● 1:45 ▬ Copy all · Transcript ∨ · ⏸ · ■ · ⋮ · ✕.
+        # The row, from the right: ✕; the two that are alike and belong
+        # together, Stop and Pause; the arrow that opens the transcript;
+        # Copy all (and Mark, see `_set_mark`); how loud, for how long, the
+        # dot; and last, at the left end, the three dots of the menu. So it
+        # reads: ⋮ ● 1:45 ▬ Copy all · ∨ · ⏸ · ■ · ✕.
+        # The dots stood between Stop and ✕ until 2026-12-28: a click meant
+        # for them that slips lands on the button that ends the session or
+        # on the one that takes the window away (the owner: "somehow between
+        # stop and x"). Beside the time a slip only takes hold of the window.
         hide.pack(side="right")
-        self._dots.pack(side="right")
         self._button.pack(side="right", padx=(0, "2p"))
         for name in (BUTTON_PAUSE, BUTTON_OPEN, BUTTON_COPY):
             self._small[name].pack(side="right", padx=(0, "4p"))
         self._meter.pack(side="right", padx=("2p", "8p"))
         self._title.pack(side="right")
         self._dot.pack(side="right")
+        self._dots.pack(side="right", padx=(0, "2p"))
         self._set_mark(has_mark())
         self._edge_row(self._more, _TEXT_BACKGROUND, 1).pack(side="bottom", fill="x")
         self._edge(self._more, _TEXT_BACKGROUND, -1, 0).pack(side="left", fill="y")
@@ -2021,6 +2359,15 @@ class _Window:
         self._text.tag_configure(STYLE_TAIL, foreground=_FAINT)
         for who, colour in _WHO_COLOURS.items():
             self._text.tag_configure(who, foreground=colour)
+        # A line that is clicked (one of the last sessions): the hand over it.
+        self._text.tag_configure(STYLE_LINK, foreground=_TEXT_COLOUR)
+        self._text.tag_bind(
+            STYLE_LINK, "<Enter>", lambda _: self._text.configure(cursor="hand2")
+        )
+        self._text.tag_bind(
+            STYLE_LINK, "<Leave>", lambda _: self._text.configure(cursor="xterm")
+        )
+        self._text.tag_bind(_PAST_BACK_TAG, "<Button-1>", lambda _: self._past_chosen())
         # Copy all becomes Copy part as soon as something is selected.
         self._text.bind("<<Selection>>", lambda _: self._draw_small())
         root.update_idletasks()
@@ -2046,12 +2393,20 @@ class _Window:
         buttons = (hide, self._dots, self._button, *self._small.values())
         for widget in (*self._grips, *buttons):
             widget.bind("<Button-3>", self._menu_asked)
-        signs = (hide, self._dots, self._button, self._small[BUTTON_PAUSE])
+        signs = (
+            hide,
+            self._dots,
+            self._button,
+            self._small[BUTTON_PAUSE],
+            self._small[BUTTON_OPEN],
+        )
         for widget in signs:
             widget.bind("<Enter>", self._hint_soon, add="+")
             widget.bind("<Leave>", lambda _: self._hint_off(), add="+")
             widget.bind("<ButtonPress>", lambda _: self._hint_off(), add="+")
         self._shown = View(TONE_WAITING, "Live transcript", "Starting…")
+        if stays:
+            self._shown = ready()
         self._draw(self._shown)
         root.update_idletasks()
         size = (root.winfo_reqwidth(), root.winfo_reqheight())
@@ -2075,6 +2430,10 @@ class _Window:
                 "(another program holds it, or this is not Windows)",
                 key.text,
             )
+        # Open where it was left open, whatever it then shows: a session's
+        # transcript, or the last sessions while none runs (the owner,
+        # 2026-12-29: "if it is open, let it always be open; if it is shut,
+        # let it stay shut").
         if stored.get(PREFERENCE_OPEN) == live.WINDOW_ON:
             self._set_open(True, keep=False)
         self._tick()
@@ -2096,6 +2455,28 @@ class _Window:
         finally:
             if self._shortcut:
                 self._shortcut.stop()
+            if self._alive is not None:
+                # Its file goes with it: nothing is left to ask back.
+                self._alive.close()
+                with suppress(OSError):
+                    Path(self._alive.name).unlink()
+
+    def _asked_back(self) -> None:
+        """Say that this window lives, and come back on the screen when asked.
+
+        The Live tab's "Show the small window" asks (`show`): a window that
+        was hidden with ✕ or the shortcut is shown where it was; one that is
+        on the screen already stays as it is.
+        """
+        if self._session is None and not self._stays:
+            return
+        whose = None if self._stays else self._session
+        if self._alive is None:
+            # A state folder that cannot be written this instant: at the next look.
+            with suppress(OSError):
+                self._alive = live.hold_window(whose)
+        if live.window_asked(whose) and self._hidden:
+            self._show()
 
     def _round(self) -> None:
         """Round the window's corners; where Windows cannot, give it a square frame."""
@@ -2195,8 +2576,9 @@ class _Window:
     def _enable(self, button: Any, live_: bool, words: str, colour: str) -> None:
         """Write a button's words or draw its sign; say whether it can be pressed.
 
-        Words that end with an arrow ("Transcript ∨") are written without
-        it, and the arrow is drawn beside them (`beside`).
+        Words that end with an arrow ("More ∨") are written without it, and
+        the arrow is drawn beside them (`beside`); a sign alone (an arrow
+        too) is drawn in the button's middle.
         """
         key = str(button)
         self._live[key] = live_
@@ -2286,7 +2668,9 @@ class _Window:
         """Write the menu's lines as things stand now."""
         key = self._shortcut.key.text if self._hides() else ""
         running = self._over_since is None
-        lines = menu_lines(self._private is not False, self._mark_on, key, running)
+        lines = menu_lines(
+            self._private is not False, self._mark_on, key, running, self._stays
+        )
         self._menu.fill(lines, self._menu_chosen)
 
     def _menu_chosen(self, words: str) -> None:
@@ -2310,6 +2694,8 @@ class _Window:
             self._menu.hide()
             if words == MENU_RESET:
                 self._reset()
+            elif words == MENU_CLOSE:
+                self._root.destroy()
             else:
                 self._closed()
         except Exception:
@@ -2319,6 +2705,7 @@ class _Window:
         """Forget the size and place the window was given; go back to its own."""
         for key in (PREFERENCE_SIZE, PREFERENCE_CORNER, PREFERENCE_AT):
             db.set_preference(key, "")
+        self._wide_by_hand = None
         root = self._root
         open_ = self._open
         if open_:
@@ -2350,14 +2737,20 @@ class _Window:
         running = self._over_since is None
         if widget is self._x:
             key = self._shortcut.key.text if self._hides() else ""
-            return close_hint(key, running)
+            return close_hint(key, running, self._stays)
         if widget is self._dots:
             return BUTTON_MENU
         if not self._live.get(str(widget)):
             return ""
         if widget is self._button:
+            if self._shown.button == BUTTON_START:
+                return HINT_START
             # "Close" is written on it; the square is not.
             return "Stop the session" if self._shown.button == BUTTON_STOP else ""
+        if widget is self._small[BUTTON_OPEN]:
+            if self._idle:
+                return HINT_PAST_SHUT if self._open else HINT_PAST
+            return BUTTON_SHUT if self._open else BUTTON_OPEN
         resume = BUTTON_RESUME in self._shown.controls
         return BUTTON_RESUME if resume else BUTTON_PAUSE
 
@@ -2387,10 +2780,12 @@ class _Window:
         With a shortcut that Windows took it is hidden, and the shortcut
         shows it again; without one the window's process ends, as before
         there was a shortcut (the session goes on either way). Once the
-        session is over there is nothing to come back to: it closes.
+        session is over there is nothing to come back to: it closes. The
+        window that stands with the app always has the next session to come
+        back to, so it is hidden whenever the shortcut can show it again.
         """
         running = self._over_since is None
-        if running and self._shortcut and self._shortcut.registered:
+        if (running or self._stays) and self._hides():
             self._hide()
         else:
             self._root.destroy()
@@ -2398,6 +2793,8 @@ class _Window:
     def _hide(self) -> None:
         """Take the window off the screen; it goes on looking at the session."""
         self._hidden = True
+        # Whoever hides it has seen how the last session ended.
+        self._ended = ""
         self._hint_off()
         self._menu.hide()
         self._root.withdraw()
@@ -2479,12 +2876,14 @@ class _Window:
         if not self._size:
             self._put(x + self._row_wide - wide, y)
         else:
-            # Open, it is as wide as it was pulled; never narrower than its
-            # row. Not pulled, as wide as its row, narrower too.
+            # Open, it is as wide as its row, wider or narrower as the row
+            # goes; pulled wider than that in this session, as wide as it
+            # was pulled.
             self._least = (wide, self._least[1])
-            if self._size[0] < wide or (not self._by_hand and self._size[0] != wide):
-                x += self._size[0] - wide
-                self._size = (wide, self._size[1])
+            wanted = max(wide, self._wide_by_hand or 0)
+            if self._size[0] != wanted:
+                x += self._size[0] - wanted
+                self._size = (wanted, self._size[1])
                 self._put(x, y)
         self._row_wide = wide
 
@@ -2500,7 +2899,18 @@ class _Window:
         if done:
             self._root.destroy()
             return
-        self._root.after(LIVE_WINDOW_REFRESH_MS, self._tick)
+        self._root.after(self._look_after(), self._tick)
+
+    def _look_after(self) -> int:
+        """Return in how many milliseconds the next look is due.
+
+        Sooner while something is waited for: a session being started or
+        connecting, the last words after Stop.
+        """
+        waiting = self._shown.tone == TONE_WAITING or not self._shown.button
+        if self._starting is not None or self._asked or waiting:
+            return LIVE_WINDOW_QUICK_REFRESH_MS
+        return LIVE_WINDOW_REFRESH_MS
 
     def _look(self) -> bool:
         """Draw the session as it stands.
@@ -2514,10 +2924,17 @@ class _Window:
             # What was asked, not what the session has written since: a press
             # on Pause shows at once, not at the status's next second.
             status["paused"] = live.pause_asked()
+        now = time.monotonic()
+        if self._stays:
+            self._look_standing(running, status, now)
+            return False
+        if live.window_is_up(None):
+            # The window that stands with the app has come up, and shows this
+            # session too: one window is enough.
+            return True
         if self._session is None and running and status.get("pid"):
             self._session = status["pid"]
         mine = belongs(status, self._session)
-        now = time.monotonic()
         if not mine:
             if self._known:
                 # Another session has started (it has a window of its own);
@@ -2527,6 +2944,21 @@ class _Window:
             # told why: the window just leaves.
             return now - self._opened >= LIVE_WINDOW_START_SECONDS
         self._known = True
+        self._asked_back()
+        shown = self._look_session(status, running)
+        if not shown.over:
+            return False
+        if self._over_since is None:
+            self._over_since = now
+            self._stay_on_screen()
+        return not shown.news and now - self._over_since >= LIVE_WINDOW_END_SECONDS
+
+    def _look_session(self, status: dict[str, Any], running: bool) -> View:
+        """Draw the session this window shows, from its status.
+
+        Returns:
+            What was drawn.
+        """
         self._follow_settings()
         shown = view(status, running)
         if self._asked and not shown.over:
@@ -2537,12 +2969,230 @@ class _Window:
         if shown.news and self._hidden:
             # It ended by itself or failed: that is to be seen.
             self._show()
-        if not shown.over:
+        return shown
+
+    def _look_standing(self, running: bool, status: dict[str, Any], now: float) -> None:
+        """Draw what the window that stands with the app shows now.
+
+        The row with Start while no session runs; a session that has come up,
+        whoever started it (this window, the page, a command); and the row
+        with Start again once that session is over and its end was seen.
+
+        Args:
+            running: Whether a session holds the lock right now.
+            status: What the latest session last said about itself.
+            now: This moment, on the clock that only goes forward.
+        """
+        self._asked_back()
+        with suppress(queue.Empty):
+            problem = self._start_said.get_nowait()
+            self._starting = None
+            if self._idle:
+                self._problem = problem or ""
+        writer = status.get("pid")
+        if running and writer is not None and (self._idle or writer != self._session):
+            self._attach(writer)
+        if self._idle:
+            self._follow_settings()
+            if self._ended and not self._ended_news:
+                # How the last session ended is said for a few seconds, for
+                # longer while the mouse is on the window (somebody reads it).
+                if self._under_mouse():
+                    self._ended_since = now
+                elif now - self._ended_since >= LIVE_WINDOW_END_SECONDS:
+                    self._ended = ""
+            self._draw(self._ready())
+            if self._open:
+                self._fill_past()
+            return
+        if writer != self._session:
+            if writer is not None and not running:
+                # Another session came and went between two looks.
+                self._go_idle()
+            # Else the status could not be read this instant: stay as drawn.
+            return
+        over = view(status, running)
+        if over.over:
+            # Start is there at once; how it ended is said under the row.
+            self._go_idle(status, over)
+            return
+        self._look_session(status, running)
+
+    def _ready(self) -> View:
+        """Return the row with Start as things stand now (see `ready`)."""
+        return ready(
+            self._starting is not None,
+            self._problem,
+            self._open and self._past is not None,
+            self._ended,
+            self._ended_failed,
+        )
+
+    def _under_mouse(self) -> bool:
+        """Say whether the mouse is on the window now."""
+        root = self._root
+        if self._hidden:
             return False
-        if self._over_since is None:
-            self._over_since = now
-            self._stay_on_screen()
-        return not shown.news and now - self._over_since >= LIVE_WINDOW_END_SECONDS
+        x, y = root.winfo_pointerxy()
+        left, top = root.winfo_rootx(), root.winfo_rooty()
+        inside_x = left <= x < left + root.winfo_width()
+        return inside_x and top <= y < top + root.winfo_height()
+
+    def _attach(self, session: int) -> None:
+        """Turn the standing window to a session that has come up.
+
+        Open or shut, the window stays as it is: where the last sessions
+        were open, the session's transcript takes their place.
+        """
+        self._session = session
+        self._idle = False
+        self._known = True
+        self._over_since = None
+        self._asked = False
+        self._starting = None
+        self._problem = ""
+        self._ended = ""
+        self._past = None
+        self._past_shown = None
+        if self._open:
+            self._refill()
+
+    def _go_idle(
+        self, status: dict[str, Any] | None = None, over: View | None = None
+    ) -> None:
+        """Go back to the row with Start: the session is over.
+
+        Open or shut, the window stays as it is (the owner, 2026-12-29: "when
+        the transcript is open and I stop the session, the transcript folds
+        by itself. If it is open, let it always be open"): the transcript of
+        the session that was just over stays under the row, to read and to
+        copy, with the way to the last sessions above it.
+
+        Args:
+            status: What that session last said about itself.
+            over: What `view` gives for it; not given, nothing is said of
+                how it ended.
+        """
+        self._idle = True
+        self._session = None
+        self._over_since = None
+        self._asked = False
+        self._past = None
+        self._past_shown = None
+        self._ended = ""
+        if status is not None and over is not None:
+            self._ended = ended_line(over)
+            self._ended_failed = over.tone == TONE_FAILED
+            self._ended_news = over.news
+            self._ended_since = time.monotonic()
+            if self._open and status.get("transcript"):
+                self._past = ended_session(status)
+                self._past_text = live.read_text(status["transcript"]).rstrip()
+            if over.news and self._hidden:
+                # It ended by itself or failed: that is to be seen.
+                self._show()
+        # The row first: the line under it takes room from the text, which
+        # is then shown at its end as it stands.
+        self._draw(self._ready())
+        if self._open:
+            self._refill()
+
+    def _start(self) -> None:
+        """Start a session, as the Live tab's Start does.
+
+        The start waits until the session is up, which takes seconds, so it
+        runs beside the window; what it answers is taken at the next look.
+        """
+        if self._starting is not None:
+            return
+        self._starting = time.monotonic()
+        self._problem = ""
+        self._ended = ""
+        threading.Thread(target=self._start_apart, daemon=True).start()
+        self._draw(self._ready())
+
+    def _start_apart(self) -> None:
+        """Start the session and leave the answer for the window (no Tk here)."""
+        try:
+            problem = start_session()
+        except Exception:
+            logger.exception("The live window could not start a session")
+            problem = "The live transcript could not be started."
+        self._start_said.put(problem)
+
+    def _refill(self) -> None:
+        """Write the opened part again: the transcript, or the last sessions."""
+        self._text_shown = self._tail_shown = ""
+        if self._idle:
+            self._fill_past(anew=True)
+        else:
+            self._fill(live.read_status() or {}, anew=True)
+
+    def _fill_past(self, anew: bool = False) -> None:
+        """Show the last sessions under the row, or the one of them that was chosen.
+
+        Args:
+            anew: Write everything again (the part was just opened, or
+                another line of it was chosen).
+        """
+        sessions: list[dict[str, Any]] = []
+        if self._past is not None:
+            drawn: tuple[Any, ...] = ("one", self._past["id"])
+        else:
+            try:
+                sessions = live.past_sessions(LIVE_WINDOW_PAST_SESSIONS)
+            except Exception:
+                logger.exception("The last sessions could not be read")
+            drawn = ("list", *((one["id"], one["title"]) for one in sessions))
+        if not anew and drawn == self._past_shown:
+            return
+        self._past_shown = drawn
+        widget = self._text
+        widget.configure(state="normal")
+        try:
+            widget.delete("1.0", "end")
+            if self._past is not None:
+                widget.insert("end", PAST_BACK, (STYLE_LINK, _PAST_BACK_TAG))
+                widget.insert("end", f"\n{past_line(self._past)}\n\n", STYLE_TIME)
+                for stretch, style in styled(self._past_text):
+                    widget.insert("end", stretch, style or ())
+            else:
+                widget.insert("end", PAST_HEAD, STYLE_TIME)
+                if not sessions:
+                    widget.insert("end", f"\n{PAST_NONE}")
+                for one in sessions:
+                    tag = _PAST_TAG.format(one["id"])
+                    widget.tag_bind(
+                        tag, "<Button-1>", lambda _, one=one: self._past_chosen(one)
+                    )
+                    widget.insert("end", "\n")
+                    widget.insert("end", past_line(one), (STYLE_LINK, tag))
+        finally:
+            widget.configure(state="disabled")
+        if self._past is not None and self._past.get("from_end"):
+            widget.update_idletasks()
+            widget.see("end")
+        else:
+            widget.yview_moveto(0)
+
+    def _past_chosen(self, session: dict[str, Any] | None = None) -> None:
+        """Open one of the last sessions under the row, or go back to their list.
+
+        Args:
+            session: The one that was clicked; ``None`` for the list.
+        """
+        if not self._idle:
+            return
+        text = ""
+        if session is not None:
+            try:
+                text = live.past_text(session["id"]).rstrip()
+            except Exception:
+                logger.exception("A past session's text could not be read")
+        self._past, self._past_text = session, text
+        self._fill_past(anew=True)
+        # "Copy all" can be pressed while one of them is open.
+        self._draw(self._ready())
 
     def _stay_on_screen(self) -> tuple[int, int]:
         """Move the window left and up when what it shows reached off the screen.
@@ -2579,21 +3229,22 @@ class _Window:
         root.update_idletasks()
         row = self._head.winfo_reqwidth()
         if open_:
-            # As large as it was pulled the last time; else as wide as the
-            # row (the owner, 2026-12-08 01:54: "when it first comes up, the
-            # width equal to the row's"; before, 84 characters of text wide)
-            # and as high as its lines ask. Never under the row's width and
-            # a few lines of text. All of that is known before the
-            # transcript is put in, so the window goes to its size and its
-            # place in one step.
-            natural = (row, root.winfo_reqheight() + self._more.winfo_reqheight())
+            # As wide as the row (the owner, 2026-12-08 01:54: "when it first
+            # comes up, the width equal to the row's"; before, 84 characters
+            # of text wide), or as it was pulled in this session; as high as
+            # it was pulled the last time, else as its lines ask. Never
+            # under the row's width and a few lines of text. All of that is
+            # known before the transcript is put in, so the window goes to
+            # its size and its place in one step.
+            natural = (
+                max(row, self._wide_by_hand or 0),
+                root.winfo_reqheight() + self._more.winfo_reqheight(),
+            )
             spare = LIVE_WINDOW_TEXT_LINES - LIVE_WINDOW_TEXT_LEAST_LINES
             self._least = (row, natural[1] - spare * self._line_tall)
             desktop = _desktop(root)
-            stored = self._stored().get(PREFERENCE_SIZE)
-            self._by_hand = bool(stored)
             self._size = sized(
-                stored,
+                self._stored().get(PREFERENCE_SIZE),
                 natural,
                 self._least,
                 (desktop[2] - desktop[0], desktop[3] - desktop[1]),
@@ -2603,17 +3254,17 @@ class _Window:
             at, self._moved = opened_at(corner, self._size, desktop)
             self._put(*at)
             self._more.pack(fill="both", expand=True)
-            self._text_shown = self._tail_shown = ""
-            self._fill(live.read_status() or {}, anew=True)
+            self._refill()
             self._draw_line(self._shown)
             root.update_idletasks()
-            self._text.see("end")
+            # A transcript is read from its end, the last sessions from the top.
+            from_end = not self._idle or (self._past or {}).get("from_end")
+            self._text.see("end" if from_end else "1.0")
         else:
             # As large as its row again, in one step as well.
             tall = root.winfo_reqheight() - self._more.winfo_reqheight()
             self._more.pack_forget()
             self._size = None
-            self._by_hand = False
             self._moved = (0, 0)
             self._row_wide = row
             self._at = (corner[0] - row, corner[1])
@@ -2702,8 +3353,11 @@ class _Window:
             self._refit()
         self._draw_line(shown)
         # Stop is red while it can stop; grey as Close, and while a stop
-        # that was asked for is on its way (its sign then fainter).
-        fill, hover, sign = _STOP_COLOURS
+        # that was asked for is on its way (its sign then fainter). Start,
+        # in its place while no session runs, is green; grey and fainter
+        # while a start is on its way.
+        start = self._idle
+        fill, hover, sign = _START_COLOURS if start else _STOP_COLOURS
         if shown.over or not shown.button:
             fill, hover, sign = _CLOSE_COLOURS
         live_ = bool(shown.button)
@@ -2711,7 +3365,7 @@ class _Window:
         self._enable(
             self._button,
             live_,
-            face(shown.button or BUTTON_STOP),
+            face(shown.button or (BUTTON_START if start else BUTTON_STOP)),
             sign if live_ else _SMALL_COLOURS[2],
         )
         self._draw_levels(shown.levels)
@@ -2791,8 +3445,16 @@ class _Window:
         """Stop the session, or close the window once it is over."""
         if not self._live[str(self._button)]:
             return
+        if self._idle:
+            self._start()
+            return
         if self._over_since is not None or not live.request_stop():
-            self._root.destroy()
+            # Over: nothing is left to show. The window that stands with the
+            # app goes back to its row with Start.
+            if self._stays:
+                self._go_idle()
+            else:
+                self._root.destroy()
             return
         self._asked = True
         shown = view(live.read_status(), running=True)
@@ -2824,12 +3486,19 @@ class _Window:
         if name == BUTTON_MARK:
             return "Marked" if live.request_mark() else ""
         if name == BUTTON_OPEN:
+            # Open or shut is one choice, kept: the window comes up as it
+            # was left, whether a session runs or not.
             self._set_open(not self._open)
+            if self._idle and not self._open:
+                self._past = None
             return ""
         if name == BUTTON_COPY:
-            # What is selected in the opened text, else all of the file.
+            # What is selected in the opened text, else all of the file (of
+            # the one of the last sessions that is open, while none runs).
             text = self._selected()
-            if not text:
+            if not text and self._idle:
+                text = self._past_text
+            elif not text:
                 status = live.read_status() or {}
                 text = live.read_text(status.get("transcript")).rstrip()
             if not text:
@@ -2982,7 +3651,11 @@ class _Window:
             return
         sideways, down = self._pull[6:]
         self._pull = None
-        self._by_hand = True
+        if sideways:
+            # Wider than its row, it stays that wide for this session;
+            # pulled back to the row's width, it follows the row again.
+            wide = self._size[0]
+            self._wide_by_hand = wide if wide > self._least[0] else None
         # The right side or the upper one, put somewhere by hand, is where
         # the shut window's corner is from now on.
         left, up = self._moved
@@ -2999,15 +3672,29 @@ def main(argv: list[str] | None = None) -> int:
     """Show the window until its session is over and that has been seen.
 
     Args:
-        argv: The session's process id, if the window is for one session
-            (default: the process's own arguments).
+        argv: The session's process id, if the window is for one session;
+            ``--stay`` for the window that stands with the app, which stays
+            until it is closed (default: the process's own arguments).
 
     Returns:
         The exit code: 0, also when there is no screen to show a window on.
     """
     arguments = sys.argv[1:] if argv is None else argv
+    stays = "--stay" in arguments
     session = int(arguments[0]) if arguments and arguments[0].isdigit() else None
+    if stays:
+        session = None
     enable_file_log()
+    alive = None
+    if session is not None or stays:
+        # Before anything is built: a window takes a few seconds to come up,
+        # and a second press on "Show the small window" in that time starts a
+        # second process. It leaves here, and the first is asked to show.
+        with suppress(OSError):
+            alive = live.hold_window(session)
+            if alive is None:
+                live.request_window(session)
+                return 0
     try:
         import tkinter as tk
     except ImportError:
@@ -3015,7 +3702,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     _sharp_text()
     try:
-        _Window(tk, session).run()
+        _Window(tk, session, alive, stays).run()
     except tk.TclError as exc:
         # No display (a server, a session without a desktop).
         logger.warning("The live transcript's window could not be shown: %s", exc)

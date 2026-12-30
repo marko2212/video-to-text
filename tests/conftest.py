@@ -57,6 +57,9 @@ def live_windows(request, monkeypatch) -> list[bool]:
     opened: list[bool] = []
     if request.module.__name__ != "test_live_window":
         monkeypatch.setattr(live_window, "start", lambda: opened.append(True) or True)
+        # Nor does the window that stands with the app come up with the page.
+        monkeypatch.setattr(live_window, "stand", lambda: True)
+        monkeypatch.setattr(live_window, "with_the_app", lambda: False)
     return opened
 
 

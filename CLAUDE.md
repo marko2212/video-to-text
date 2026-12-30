@@ -49,6 +49,13 @@ A change to the command line (commands, options, statuses, notices) also lands i
 
 `make run` · `make lint` / `make format` · `make test` · `make check` (CI gate) · command line: `scripts/v2t.bat` (README → Command line; in real use it writes the real History) · README screenshots + demo GIF: `scripts/dev/readme-screenshots/run.ps1` (demo data, isolated copy).
 
+**The live window is tried with the owner's kept choices, not with an empty database:**
+`uv run --no-sync python scripts/dev/live-window/try_window.py --out <folder> --kept-size <w,h> --open`
+(a made-up session, pictures and widths; `--code <copy>` for the code as it was;
+`--stay` for the window that stands with the app, with Start in it). Read
+`live_window_size` and `live_window_open` from the real preferences first, read-only. The
+width fault was reported twice (2026-12-15, 2026-12-28): the first fix was tried with nothing kept.
+
 **Syncing:** `make sync` / `upgrade` / `reset` keep the offline backend when it is installed
 (`EXTRAS` in the Makefile); `make sync-local` adds it. The same holds for the live
 transcript's sound capture (the `live` extra, `make sync-live`). **Plain `uv sync` uninstalls both**

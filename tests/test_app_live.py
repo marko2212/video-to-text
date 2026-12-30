@@ -9,6 +9,7 @@ import ask
 import config
 import db
 import live
+import live_window
 
 # The page opens its database before it draws anything: what every live
 # transcript starts with is kept there, and set in the Live tab's own Settings
@@ -31,6 +32,7 @@ _FILE = "C:/data/live/live 2026-12-04 23-30-00.txt"
 def _status(state: str, **changes) -> dict:
     return {
         "state": state,
+        "pid": 4242,
         "transcript": _FILE,
         "source": "capture",
         "model": config.LIVE_MODEL,
@@ -117,6 +119,14 @@ def session(monkeypatch) -> dict:
     def check_answer():
         return None if world["listening"] else world["heard"]
 
+    # The sessions whose small window the tab asked back.
+    world["shown"] = []
+
+    def show(session: int) -> bool:
+        world["shown"].append(session)
+        return not world.get("no_window")
+
+    monkeypatch.setattr(live_window, "show", show)
     monkeypatch.setattr(live, "start_process", start)
     monkeypatch.setattr(live, "stop_and_wait", stop)
     monkeypatch.setattr(live, "start_check", start_check)
@@ -154,8 +164,8 @@ def _texts(test: AppTest) -> str:
 
 
 # No Mark among them: that is in the small window, which is what is in sight
-# during a call (the owner, 2026-12-06).
-_RUNNING_BUTTONS = ["live_stop", "live_pause"]
+# during a call (the owner, 2026-12-06). The last one brings that window back.
+_RUNNING_BUTTONS = ["live_stop", "live_pause", "live_show_window"]
 
 
 def _start(test: AppTest) -> AppTest:
@@ -323,7 +333,11 @@ def test_a_session_can_be_paused_and_goes_on_from_the_tab(session):
     _button(test, "live_pause").click().run()
 
     assert session["paused"]
-    assert [button.key for button in test.button] == ["live_stop", "live_resume"]
+    assert [button.key for button in test.button] == [
+        "live_stop",
+        "live_resume",
+        "live_show_window",
+    ]
     assert "nothing is heard or transcribed until **Resume**" in test.warning[0].value
     assert "Paused · started 2026-12-04 23:30:00" in _texts(test)
     # The text so far stays where it was.
@@ -334,6 +348,27 @@ def test_a_session_can_be_paused_and_goes_on_from_the_tab(session):
     assert not session["paused"]
     assert [button.key for button in test.button] == _RUNNING_BUTTONS
     assert not test.warning and not test.exception
+
+
+def test_the_small_window_is_brought_back_from_the_tab(session):
+    """The owner, 2026-12-28: after ✕ "I practically lose that window and can
+    never use it again", short of stopping the session and starting anew."""
+    session.update(running=True, status=_status(live.STATE_RUNNING), text=_TEXT)
+    test = _run()
+
+    _button(test, "live_show_window").click().run()
+
+    # The window of the session that runs, by the process its status names.
+    assert session["shown"] == [4242]
+    assert not test.warning and not test.exception
+
+    # One that cannot be opened is said once; the session goes on.
+    session["no_window"] = True
+    _button(test, "live_show_window").click().run()
+    assert "could not be opened" in test.warning[0].value
+    assert session["running"] and not session["stopped"]
+    test.run()
+    assert not test.warning
 
 
 def test_a_pause_made_elsewhere_shows_on_the_tab(session):
@@ -535,6 +570,7 @@ def test_the_live_settings_are_one_box_on_the_tab_closed_until_opened(session):
         "live_microphone",
         "live_who_box",
         "live_window_box",
+        "live_window_stay_box",
         "live_window_mark_box",
         "live_window_private_box",
     ]
@@ -1280,3 +1316,43 @@ def test_while_the_sound_is_tested_the_bars_move_and_the_seconds_count_down(sess
     _button(test, "live_check").click().run()
     assert not test.success
     assert [meter["note"] for meter in _meters(test)] == [opening]
+
+
+def test_the_window_with_start_is_asked_for_from_the_tab_while_nothing_runs(session):
+    """The owner, 2026-12-29: the small window stands with the app as a row
+    with Start; whoever hid or closed it gets it back from the tab."""
+    test = _run()
+    assert not session["running"]
+
+    _button(test, "live_show_window_idle").click().run()
+
+    # No session: the window that stands with the app.
+    assert session["shown"] == [None]
+    assert not test.warning
+
+    session["no_window"] = True
+    _button(test, "live_show_window_idle").click().run()
+    assert "could not be opened" in test.warning[0].value
+
+
+def test_the_window_with_start_is_switched_in_settings(session, monkeypatch):
+    stood = []
+    monkeypatch.setattr(live_window, "stand", lambda: stood.append(True) or True)
+    test = _run()
+    box = next(
+        box for box in _settings(test).checkbox if box.key == "live_window_stay_box"
+    )
+    # On until it is switched off.
+    assert box.value is True
+
+    box.uncheck().run()
+    assert db.get_preferences()[live.PREFERENCE_WINDOW_STAY] == live.WINDOW_OFF
+    assert not live.chosen_settings().window_stay and stood == []
+
+    # Switched on, it comes up at once: the app has started already.
+    box = next(
+        box for box in _settings(test).checkbox if box.key == "live_window_stay_box"
+    )
+    box.check().run()
+    assert db.get_preferences()[live.PREFERENCE_WINDOW_STAY] == live.WINDOW_ON
+    assert stood == [True]
