@@ -24,6 +24,9 @@ db.init_db()
 with tab:
     app.render_live_tab(st.session_state.get("locked", False))
 """
+# A page's first run in a process imports the app: 3 to 4 seconds on a laptop
+# on battery, which is past the 3 seconds a test page waits by default.
+_TIMEOUT = 30
 
 _TEXT = "(0:01) Dobro veče.\n\n(0:07) Can you do ten percent off?\n\n"
 _FILE = "C:/data/live/live 2026-12-04 23-30-00.txt"
@@ -136,7 +139,7 @@ def session(monkeypatch) -> dict:
 
 
 def _run(**state: object) -> AppTest:
-    test = AppTest.from_string(_SCRIPT)
+    test = AppTest.from_string(_SCRIPT, default_timeout=_TIMEOUT)
     for key, value in state.items():
         test.session_state[key] = value
     return test.run()

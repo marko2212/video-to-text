@@ -4280,6 +4280,25 @@ Collected on 2026-12-25 from the journal, the research documents and the long it
 
 ## 6. Journal
 
+### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
+
+*Work laptop, 10:19 to 10:51.* Before the push of the standing window, the full check
+on this laptop on battery gave 915 of 916: `test_start_passes_the_settings_and_the_
+running_session_is_shown` ended with "AppTest script run timed out after 3(s)", and run
+alone, so did the first test of `tests/test_app_live.py`. Measured, the first page of a
+process takes 2.9 to 4.2 s on battery (the import of the app), on the commit before the
+standing window as well (3.05 to 4.23 s, three runs), so the change did not slow it; CI
+passed on GitHub for `b6ca9a2`. The owner: "extend the limit". `_run` in
+`tests/test_app_live.py` now makes its page with `default_timeout=_TIMEOUT` (30), the
+value `tests/test_app_flow.py` has; the file passes twice (56 of 56) and the full check
+without ffmpeg gives 916 passed, on battery. Not changed: `tests/test_app_ui.py` and
+`tests/test_app_trim.py`, which make their pages with the default 3 s and passed in both
+full runs (they come after the flow tests, which have loaded the app by then).
+
+Also on this day: the personal laptop's commit of 2026-12-25 was rebased and pushed
+(`9d61b4d`), this laptop's two commits were rebased onto it without a conflict and
+pushed (`77dbd6a`, `b6ca9a2`), and the personal laptop pulled them.
+
 ### 2026-12-29 — A session's start, from about 7 seconds to about 3: its process no longer loads what only a recording needs
 
 *Work laptop, 08:09 to 08:27.* The owner, with a picture of the row saying
