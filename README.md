@@ -147,7 +147,7 @@ The recordings, the transcripts and the older history entries below are made up 
     You do **not** need to manually create or activate a virtual environment — `uv run` (see below) handles that for you. Re-run it any time `pyproject.toml` or `uv.lock` changes — with `--extra local` if you use the offline engine, or simply `make sync`, which keeps it.
 
 5. **Set up Environment Variables (optional):**
-    * Only needed for the **OpenAI engine**. Copy `.env.example` to `.env` and set your `OPENAI_API_KEY`.
+    * Only needed for the **OpenAI engine**. Copy `.env.example` to `.env` and write your key after `OPENAI_API_KEY=` (left empty, the app asks for one on its **Settings** tab).
     * You can skip this and either paste the key on the app's **Settings** tab at runtime, or use the **offline engine** (no key at all — see [Offline mode](#offline-mode-no-api-key-)).
 
 ## Running the Application 🚀

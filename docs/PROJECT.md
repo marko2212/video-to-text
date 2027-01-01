@@ -4024,7 +4024,9 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       tornado and pillow instead (R31).
 - [x] **`load_dotenv(override=True)` → `env_file=BASE_DIR / ".env"`** (R34) — done
       2027-01-02: the environment wins over the file (§3 Configuration).
-- [ ] Config and repo: `.env.example` without a fake key (R37); duplicated constants (R46 rest);
+- [x] **`.env.example` without a fake key** (R37) — done 2027-01-02: the line is empty,
+      which counts as not set.
+- [ ] Config and repo: duplicated constants (R46 rest);
       `.gitattributes` with `*.sh text eol=lf` (R54); current action versions and a pinned
       setup-uv (R33 rest); Docker cache, non-root user, `.env` passing and a `temp/` volume
       so checkpoints survive a recreated container (R53); openai SDK bump and jiter for
@@ -4332,6 +4334,10 @@ and no key; no request to OpenAI.*
   To look at on each laptop: whether `.env` holds a variable that is not the app's own
   (`OPENAI_BASE_URL`, `HF_TOKEN`), and whether Windows itself has an `OPENAI_API_KEY`,
   which would now be the one used (this laptop has none).
+- **`.env.example` (R37).** Copied and left as it was, its `<your_openai_api_key_here>` was
+  taken for a key: the page said "Loaded from `.env`", offered no field, and OpenAI refused
+  the first run. The line is now empty, which the settings read as not set, so the page
+  asks for a key.
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 

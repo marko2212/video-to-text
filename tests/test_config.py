@@ -99,6 +99,15 @@ def test_the_environment_wins_over_the_file(tmp_path, report):
     assert not real.exists()
 
 
+def test_the_example_file_copied_as_it_is_gives_no_key(tmp_path, report):
+    """Its placeholder passed for a key: the page said "Loaded from `.env`" and
+    offered no field, and OpenAI refused the first run."""
+    shutil.copy(config.BASE_DIR / ".env.example", tmp_path / "above" / "app" / ".env")
+    seen = report()
+    assert seen["key"] is None
+    assert seen["frames"] == config.DEFAULT_FRAME_MAX_COUNT
+
+
 @pytest.mark.parametrize("cleared", [{"OPENAI_API_KEY": ""}, {}])
 def test_a_cleared_variable_comes_back_from_the_file(tmp_path, report, cleared):
     """Emptied or deleted, it does not hide the real key (CLAUDE.md, Invariants)."""
