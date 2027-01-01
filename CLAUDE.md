@@ -19,8 +19,9 @@ A change to the command line (commands, options, statuses, notices) also lands i
 
 - **Never commit unprompted** — the owner says when to commit.
 - **Never add a `Co-authored-by` trailer** (it was scrubbed from the whole history).
-- **Never print or echo the API key**, not even in tests — `config` calls
-  `load_dotenv(override=True)`, so a "cleared" env var comes back with the real value.
+- **Never print or echo the API key**, not even in tests — an env var emptied or deleted
+  to hide it comes back with the real value from `.env`. Only a variable with a value wins
+  over the file (since 2027-01-02, `tests/test_config.py`): set a made-up key, not an empty one.
 - **Constants live in `config.py` only** — no format lists, model names, or limits
   duplicated in `app.py` / `transcribe.py`.
 - **`app.py` is UI only** — no ffmpeg, IO, or API calls inline; that belongs in

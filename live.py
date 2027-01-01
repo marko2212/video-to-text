@@ -2780,8 +2780,8 @@ def start_detached(arguments: list[str], api_key: str | None = None) -> str | No
     command = [sys.executable, str(BASE_DIR / "cli.py"), "live", *arguments]
     environment = dict(os.environ)
     if api_key and not get_settings().openai_api_key:
-        # Not as OPENAI_API_KEY: the session's own load_dotenv(override=True)
-        # would replace it with what .env says, an empty line included.
+        # Not as OPENAI_API_KEY: a typed key only stands in for a missing one
+        # (see Settings.live_api_key).
         environment["LIVE_API_KEY"] = api_key
     before = read_status()
     answer = _state_file(LIVE_PROCESS_OUT_FILENAME)

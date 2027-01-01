@@ -952,6 +952,24 @@ as it stands to a chat model (ask.py)
   into a sidebar password field (**session only, never written to disk**). *Reason: anyone
   cloning the repo must be able to run it immediately, and the offline engine needs no key
   at all.*
+- **The environment wins over `.env`, and `.env` is the app folder's own** *(2027-01-02,
+  R34)*. `config.py` called `load_dotenv(override=True)` at import, left from the first
+  refactor, with no reason written down. It copied the whole file over the environment,
+  so a scratch `DATA_DIR` given to one run gave way to the real one of `.env` (the very
+  thing the invariant on confidential data relies on), an empty `OPENAI_API_KEY=` line
+  blanked a key set outside, the key went to every child process, and the file was
+  looked for from `config.py`'s folder upwards (a worktree found the main clone's) with
+  a second look, by Pydantic, in the current folder (the command line run from another
+  project read that project's `.env` for whatever ours left out). Now only
+  `env_file=BASE_DIR / ".env"`. What holds, each held by `tests/test_config.py` in a real
+  process: a variable with a value, then the file, then the default; **an emptied or
+  deleted variable still comes back from the file**, so hiding the key that way does not
+  work (CLAUDE.md, Invariants); nothing is copied into the environment. *What this
+  costs:* a variable some library reads by itself (`OPENAI_BASE_URL`, `HF_TOKEN`, a
+  proxy) no longer works from `.env`, only from the environment; README says so. A key
+  typed into the page still reaches a live session as `LIVE_API_KEY`: it stands in only
+  for a missing one. `python-dotenv` stays in `pyproject.toml`: Pydantic reads the file
+  with it.
 
 ### Command line and the shared run *(2026-11-15)*
 - **A command line, not an HTTP API or an MCP server — for now.** The owner wants to tell
@@ -1269,9 +1287,10 @@ log of that night). What follows is why it is the way it is.
   that was forgotten listened for four hours; and a session started from the command
   line was the caller's own child, not a process of its own (the skill ran it as a
   background command of Claude's app). A key typed into the sidebar reaches it through the
-  environment, never the command line, and as `LIVE_API_KEY`: `OPENAI_API_KEY` would be
-  replaced by the session's own `load_dotenv(override=True)` with what `.env` says, an
-  empty line included. The page passes `--quiet`, so the meeting's text is not copied
+  environment, never the command line, and as `LIVE_API_KEY`, not `OPENAI_API_KEY`: until
+  2027-01-02 the session's own `.env` replaced that one, an empty line included, and now
+  it would win over the file, while a typed key only stands in for a missing one. The
+  page passes `--quiet`, so the meeting's text is not copied
   into `process.log`, and always says what its fields mean (`--any-language`,
   `--no-keywords` for an emptied one) instead of leaving that to `.env`.
 - **Paragraphs are written in the order the turns were spoken**, whatever order their
@@ -2475,7 +2494,7 @@ log of that night). What follows is why it is the way it is.
   the mouse is over the box) **stays in the corner while the text scrolls** and hands
   over the whole transcript; an entry of 239,000 characters opens as fast as before
   (1.3 s with the waits of the script, both ways). The cost: the letters are the
-  monospaced font of `st.code`, so a text is about a tenth longer than in the old box.
+  monospaced font of `st.code`, so a text is 10 to 15 % longer than in the old box.
   Editing and saving a transcript in the app was not built: nobody asked for it.
 - **Download buttons are rendered OUTSIDE the click handler** — otherwise clicking one
   download makes the other disappear (a Streamlit rerun trap).
@@ -4003,8 +4022,9 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       then retake the screenshots with `run.ps1` and compare. Consider
       `streamlit[performance]` (1.66 made `httptools` optional). If staying on 1.56, bump
       tornado and pillow instead (R31).
-- [ ] Config and repo: `load_dotenv(override=True)` → `env_file=BASE_DIR / ".env"` (R34);
-      `.env.example` without a fake key (R37); duplicated constants (R46 rest);
+- [x] **`load_dotenv(override=True)` → `env_file=BASE_DIR / ".env"`** (R34) — done
+      2027-01-02: the environment wins over the file (§3 Configuration).
+- [ ] Config and repo: `.env.example` without a fake key (R37); duplicated constants (R46 rest);
       `.gitattributes` with `*.sh text eol=lf` (R54); current action versions and a pinned
       setup-uv (R33 rest); Docker cache, non-root user, `.env` passing and a `temp/` volume
       so checkpoints survive a recreated container (R53); openai SDK bump and jiter for
@@ -4303,7 +4323,15 @@ and no key; no request to OpenAI.*
 - **Transcript box (R20).** `st.code` in the Result panel and in History instead of a text
   box whose edits were lost (§3 UI / flow). Looked at in a browser before and after, light
   and dark. `shoot.mjs` of the README screenshots looks for the new box; the screenshots
-  themselves were not retaken (they are out of date anyway, see below in §5).
+  themselves were not retaken (they are out of date already: §5, "Carried over").
+- **`.env` and the environment (R34).** `load_dotenv(override=True)` is gone: a variable
+  with a value now wins over `.env`, and only the app folder's file is read. Nothing in §3
+  asked for the old order; the one decision that mentions it (`LIVE_API_KEY`) worked
+  around it. With the old `config.py` three of the five new tests fail. The rule about the
+  key keeps its point: emptied or deleted, `OPENAI_API_KEY` still comes back from `.env`.
+  To look at on each laptop: whether `.env` holds a variable that is not the app's own
+  (`OPENAI_BASE_URL`, `HF_TOKEN`), and whether Windows itself has an `OPENAI_API_KEY`,
+  which would now be the one used (this laptop has none).
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 
@@ -6265,6 +6293,7 @@ Looked at read-only in History (flags, times and word counts only): row 241's `�
 the 461 words its check added, 197 were in a part the guard never flagged (108 words/min
 against about 155; §5 P1, the owner decides).
 
+(No longer so since 2027-01-02: §3, Configuration.)
 A trap for live checks from a worktree: `config`'s `load_dotenv(override=True)` looks for
 `.env` from `config.py`'s folder upwards, and a worktree under `.claude/worktrees/` finds the
 main clone's — its key, and any `DATA_DIR` in it would override a scratch one. So the code

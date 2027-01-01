@@ -395,6 +395,7 @@ The repository carries a Claude Code skill, `.claude/skills/video-to-text/SKILL.
 ## Configuration 🔑
 
 * **OpenAI API Key (for the OpenAI engine, on-screen context, the AI title and the live transcript):** set it in the `.env` file as `OPENAI_API_KEY`, **or** type it on the **Settings** tab at runtime (kept only for the session, never written to disk). The local offline engine needs no key.
+* **`.env` and the environment:** the file is the one in the app's own folder, wherever the app is started from. A variable set in the environment (with a value) is used instead of the file's line, so one run can be given its own `DATA_DIR`; an empty one counts as not set. Only the app's own settings are read from `.env`: what a library reads for itself (`OPENAI_BASE_URL`, `HF_TOKEN`, a proxy) goes into the environment.
 * **Optional `.env` overrides:**
     * `LOCAL_DEVICE` (`cpu`/`cuda`) and `WHISPER_MODEL_DIR` (model cache location) for the local engine.
     * `FRAME_MAX_COUNT` — screenshot ceiling for on-screen context (default 200).
@@ -409,7 +410,7 @@ The repository carries a Claude Code skill, `.claude/skills/video-to-text/SKILL.
 ## Troubleshooting ⚠️
 
 * **"ffmpeg … was not found"** (a red box at the top of the page), **or `Couldn't find ffmpeg` in the console:** This is the most common issue. Install ffmpeg as in **Installation**, step 2 — on Windows, `winget install --id Gyan.FFmpeg.Essentials -e` — then **close the app and start it again**: a running app keeps the `PATH` it was started with. If you installed it by hand, make sure the **`bin` folder** is on your `PATH`. Verify with `ffmpeg -version` and `ffprobe -version` in a new terminal.
-* **"OpenAI rejected the API key":** check `OPENAI_API_KEY` in `.env` (in the folder you start the app from) or the key on the Settings tab.
+* **"OpenAI rejected the API key":** check `OPENAI_API_KEY` in `.env` (in the app's own folder) or the key on the Settings tab. A key set as an environment variable of the computer is used before the one in `.env`.
 * **"OpenAI credit exhausted":** the account has no prepaid balance left. Add credit at [platform.openai.com/settings/organization/billing](https://platform.openai.com/settings/organization/billing) — for the organization and project the key belongs to — or switch to the **Local (offline)** engine. A new balance can take a few minutes to reach the API.
 * **"Stopped after part N of M":** see step 4 under Usage — press Start again and only the missing parts are sent.
 * **A large upload fails** (the file turns red in the uploader; the terminal shows `MemoryError` and `Invalid multipart/form-data`): the computer ran short of memory while the browser sent the file — the app holds an upload in memory, briefly several times over (and several files at once all together). Choose **From a folder on this computer** instead, which reads the file from disk; or remove the previous file from the uploader (its ✕), close some browser tabs, and try again.
