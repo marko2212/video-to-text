@@ -1,4 +1,12 @@
-"""A missing ffmpeg: what the code raises and what the page shows (no ffmpeg needed)."""
+"""A missing ffmpeg: what the code raises and what the page shows (no ffmpeg needed).
+
+Also where an upload's working copy goes when its name is taken.
+"""
+
+import errno
+import io
+import os
+import time
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -17,6 +25,72 @@ app.main()
 def _not_installed(*args, **kwargs):
     # What subprocess raises on Windows when the program is not on PATH.
     raise FileNotFoundError(2, "The system cannot find the file specified")
+
+
+class _Upload(io.BytesIO):
+    """What Streamlit gives for an uploaded file, as far as the code looks."""
+
+    def __init__(self, name: str, content: bytes):
+        super().__init__(content)
+        self.name = name
+
+
+def _saved_names() -> list[str]:
+    return sorted(path.name for path in config.get_settings().upload_dir.iterdir())
+
+
+def test_a_taken_name_gets_a_number_and_nothing_is_written_over():
+    first = audio.save_uploaded_file(_Upload("call.wav", b"first"))
+    # As long as the first: told apart by what is in it.
+    second = audio.save_uploaded_file(_Upload("call.wav", b"other"))
+    third = audio.save_uploaded_file(_Upload("call.wav", b"third one"))
+
+    assert [p.name for p in (first, second, third)] == [
+        "call.wav",
+        "call (2).wav",
+        "call (3).wav",
+    ]
+    assert first.read_bytes() == b"first"
+    assert second.read_bytes() == b"other"
+    assert third.read_bytes() == b"third one"
+
+
+def test_the_same_file_uploaded_again_uses_the_copy_it_has():
+    audio.save_uploaded_file(_Upload("call.wav", b"first"))
+    second = audio.save_uploaded_file(_Upload("call.wav", b"other"))
+    long_ago = time.time() - 23 * 3600
+    os.utime(second, (long_ago, long_ago))
+
+    assert audio.save_uploaded_file(_Upload("call.wav", b"other")) == second
+
+    assert _saved_names() == ["call (2).wav", "call.wav"]
+    # It counts as new: a day-old copy is cleared when a page is opened.
+    assert time.time() - second.stat().st_mtime < 60
+
+
+def test_a_large_copy_is_compared_to_its_end():
+    megabyte = b"x" * (1024 * 1024)
+    audio.save_uploaded_file(_Upload("long.wav", megabyte + b"a"))
+    audio.save_uploaded_file(_Upload("long.wav", megabyte + b"b"))
+    audio.save_uploaded_file(_Upload("long.wav", megabyte + b"a"))
+    assert _saved_names() == ["long (2).wav", "long.wav"]
+
+
+def test_a_copy_cut_short_does_not_keep_the_name(monkeypatch):
+    """A full disk: the next try must not become ``call (2).wav``."""
+
+    class _FullDisk(io.FileIO):
+        def write(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    uploads = config.get_settings().upload_dir
+    with monkeypatch.context() as patched:
+        patched.setattr(audio.Path, "open", lambda self, mode: _FullDisk(self, mode))
+        with pytest.raises(OSError, match="No space left"):
+            audio.save_uploaded_file(_Upload("call.wav", b"first"))
+    assert list(uploads.iterdir()) == []
+
+    assert audio.save_uploaded_file(_Upload("call.wav", b"first")).name == "call.wav"
 
 
 def test_missing_tools_names_only_the_programs_not_on_path(monkeypatch):

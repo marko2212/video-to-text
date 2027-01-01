@@ -1138,11 +1138,11 @@ def prepare_audio(name: str, is_audio: bool, obtain: Callable[[], Path]) -> None
     # Not prepared yet, or a working copy was deleted meanwhile (they are
     # cleared after a day — an upload's copy can go a little before its WAV):
     # prepare it again from the source.
-    stem = _safe_stem(name)
     extension = Path(name).suffix.lower().lstrip(".")
     try:
         if is_audio:
             source = obtain()
+            stem = _safe_stem(source.name)
             size_mb = source.stat().st_size / (1024 * 1024)
             if extension in BROWSER_UNPLAYABLE_AUDIO or size_mb > PREVIEW_ABOVE_MB:
                 with st.spinner("Preparing a playable preview…", show_time=True):
@@ -1153,6 +1153,9 @@ def prepare_audio(name: str, is_audio: bool, obtain: Callable[[], Path]) -> None
         else:
             with st.spinner("Extracting audio from video...", show_time=True):
                 source = obtain()
+                # After the copy, not the upload: of two uploads named alike each
+                # has a copy of its own, and so its own WAV and MP3 as well.
+                stem = _safe_stem(source.name)
                 # Kept so on-screen context can go back to the video for frames.
                 st.session_state.video_path = source
                 wav = audio.to_wav(source, get_settings().temp_dir / f"{stem}.wav")

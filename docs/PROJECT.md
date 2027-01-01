@@ -2593,6 +2593,20 @@ log of that night). What follows is why it is the way it is.
   names, and a new `call.wav` used to be ignored in favour of the old one, then
   transcribed, billed and saved under the new upload. Clearing the uploader keeps the
   last result on screen.
+- **Uploads named alike keep a copy each** *(2027-01-02)*. A copy in `uploads/` is never
+  written over: a different file of a taken name becomes `call (2).wav`, the same file
+  uploaded again uses the copy it has (compared byte by byte after its size) and makes it
+  count as new for the one-day clean-up. The name is taken with exclusive creation, so
+  two tabs cannot both get it: until now the second tab's `call.wav` replaced the one the
+  first tab was transcribing. A video's WAV and the player's MP3 are named after the
+  copy, so they no longer overwrite each other either. What reads the name, checked:
+  History and the downloads keep the name as uploaded (`filename`), and the row's
+  `audio_path` says which copy it was; the saved parts of an unfinished run are keyed by
+  the audio's content, so a resume does not depend on it; the clean-ups take everything
+  in `uploads/` by age, or all of it. `rename` on the command line changes both rows of
+  one name unless `--id` is given, as before, and leaves the `audio_path` of a numbered
+  copy as it is (it goes within a day). The "Download extracted audio" file of a second
+  one is called `call (2).wav`.
 - **Several uploads are a queue, taken one at a time — not in parallel** *(2026-11-03)*.
   The uploader accepts several files. The page works on the first not yet transcribed
   in this session (`queue_done`, their ids), prepares and shows it exactly as it would a
@@ -3980,10 +3994,8 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 - [ ] **Several recordings from the folder source** (S–M). The queue takes uploads
       only; the folder source still picks one recording. A multi-select there could
       feed the same queue (`queue_done` by path instead of upload id).
-- [ ] **Same-name uploads in one queue** (S). Two uploads named alike overwrite each
-      other's copy in `uploads/`; each is still transcribed from its own bytes in turn
-      and History keeps each text, so only the working copy is lost. A suffix on the
-      second name would keep both.
+- [x] **Same-name uploads in one queue** (S) — done 2027-01-02: the second one's copy is
+      `call (2).wav`, its WAV and MP3 likewise (§3 UI / flow).
 - [ ] **Search in history** (R23, S–M). Filename and text, with diacritic and script folding.
 - [ ] **Parallel API calls** (R16, M). Thread pools for chunks (3–4) and frames (6–8),
       progress reported on the script thread; start frame extraction while chunks run.
@@ -4010,8 +4022,10 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       a genuine return to an earlier slide.
 
 ### P4 — hygiene
-- [ ] Rest of R07: transcript output files (`temp/transcript_<name>.txt`) and uploads are
-      still named after the upload, so two tabs with the same file name share them.
+- [ ] Rest of R07: transcript output files (`temp/transcript_<name>.txt`) are still named
+      after the upload, so two tabs with the same file name share them (the uploads and
+      their WAVs no longer do, since 2027-01-02; a `call.mkv` and a `call.mp4` still
+      share `temp/call.wav`).
 - [ ] `make backup` via `VACUUM INTO` / `Connection.backup()` plus an integrity check (R24);
       consider a backup before automatic schema migrations (R57).
 - [ ] **Streamlit 1.66** (S–M, ~1 h; no urgency) — go straight to it, not 1.64: 1.64
@@ -4338,6 +4352,9 @@ and no key; no request to OpenAI.*
   taken for a key: the page said "Loaded from `.env`", offered no field, and OpenAI refused
   the first run. The line is now empty, which the settings read as not set, so the page
   asks for a key.
+- **Uploads named alike.** The second one's copy is `call (2).wav`, and so are a video's WAV
+  and MP3; no copy is written over any more (§3 UI / flow says what reads the name). The
+  six new tests fail with the old `audio.py` and `app.py`.
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 

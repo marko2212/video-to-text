@@ -64,7 +64,7 @@ def fake_openai(monkeypatch):
     return calls
 
 
-def test_a_same_name_upload_with_new_content_replaces_the_old_file(fake_openai):
+def test_a_same_name_upload_with_new_content_is_the_file_transcribed(fake_openai):
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
     _upload(test, "call.wav", b"first recording")
     _start(test)
@@ -1616,6 +1616,41 @@ def test_a_file_that_fails_stops_the_queue_and_start_goes_on_from_it(monkeypatch
         "b.wav",
         "c.wav",
     ]
+
+
+def test_uploads_named_alike_keep_a_copy_each(fake_openai):
+    """A recorder that reuses names: the second overwrote the first's copy."""
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    _upload_several(test, ("call.wav", b"first"), ("call.wav", b"second"))
+    _start(test)
+
+    assert fake_openai == [b"first", b"second"]
+    uploads = config.get_settings().upload_dir
+    assert (uploads / "call.wav").read_bytes() == b"first"
+    assert (uploads / "call (2).wav").read_bytes() == b"second"
+    # History and the page keep the name the file was uploaded under; the row
+    # says which copy it was made from.
+    rows = [db.get_transcription(r["id"]) for r in db.list_transcriptions()]
+    assert {(r["filename"], r["transcript"], r["audio_path"]) for r in rows} == {
+        ("call.wav", "Transcript of first", str(uploads / "call.wav")),
+        ("call.wav", "Transcript of second", str(uploads / "call (2).wav")),
+    }
+    assert test.session_state.original_filename == "call.wav"
+
+
+def test_videos_named_alike_keep_an_extracted_wav_each(fake_openai, monkeypatch):
+    monkeypatch.setattr(audio, "to_wav", _copy_as_wav)
+    monkeypatch.setattr(audio, "to_preview", _copy_as_wav)
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    _upload_several(test, ("meeting.mkv", b"first"), ("meeting.mkv", b"second"))
+    _start(test)
+
+    assert fake_openai == [b"first", b"second"]
+    settings = config.get_settings()
+    assert (settings.upload_dir / "meeting.mkv").read_bytes() == b"first"
+    assert (settings.upload_dir / "meeting (2).mkv").read_bytes() == b"second"
+    assert (settings.temp_dir / "meeting.wav").read_bytes() == b"first"
+    assert (settings.temp_dir / "meeting (2).wav").read_bytes() == b"second"
 
 
 def test_a_file_added_after_the_queue_finished_is_taken_next(fake_openai):
