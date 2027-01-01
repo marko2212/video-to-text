@@ -88,8 +88,8 @@ def test_a_running_transcription_is_visible_to_every_session():
 
 
 # Holds a run open in a process of its own until its input is closed, or dies
-# without any clean-up when told to. The folders are set after `import config`,
-# which reads the developer's .env.
+# without any clean-up when told to. Its folders are this test's: the environment
+# wins over the developer's .env.
 _HOLDER = """
 import os
 import sys

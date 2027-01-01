@@ -20,7 +20,7 @@ help:
 	@echo   make run                         - Start Streamlit app
 	@echo   make sync                        - Install dependencies from uv.lock, keeping the offline engine if installed
 	@echo   make sync-local                  - Install dependencies plus the offline engine
-	@echo   make sync-live                   - Install dependencies plus the live transcript's sound capture
+	@echo   make sync-live                   - Install dependencies plus the sound capture of the live transcript
 	@echo   make lock                        - Refresh uv.lock without upgrading
 	@echo   make upgrade                     - Upgrade all deps to latest allowed versions
 	@echo   make upgrade-package PKG=openai  - Upgrade one package and sync
