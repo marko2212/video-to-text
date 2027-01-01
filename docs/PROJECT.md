@@ -1317,8 +1317,8 @@ log of that night). What follows is why it is the way it is.
   under the box. It is registered at each draw, not once at import: the registry belongs
   to the running server, which a test that imports `app` found out ("not registered"),
   and the same definition given again is neither an error nor a warning. Not
-  `st.code(height=…)`, which may keep its own button in place but has no "follow the
-  newest text". The fragment runs only while a session does. **The tab
+  `st.code(height=…)`, which keeps its own button in place (seen 2027-01-02, on the
+  finished transcript) but has no "follow the newest text". The fragment runs only while a session does. **The tab
   is offered only where the folder source is** (`_local_files_allowed`): a hosted copy
   would listen to its server's sound card with the owner's key, which an existing test of
   that rule caught. While a recording is transcribed on the same page, the tab's controls
@@ -2465,6 +2465,18 @@ log of that night). What follows is why it is the way it is.
   old "Extract Audio" button is gone), but transcription stays an **explicit click**.
   *Reason: that is where the model and timestamp options are chosen, and it prevents every
   dropped file from immediately spending API credits.*
+- **A finished transcript is shown in `st.code`, not in a text box** *(2027-01-02, R20)*.
+  The Result panel and an open History entry used `st.text_area`: it took edits and
+  dropped them without a word (the downloads read the file and the database, never the
+  box), and an edit was a widget change, which stops a running job. Now
+  `app._transcript_box` draws `st.code(text, language=None, wrap_lines=True, height=…)`:
+  read-only, wrapped, scrolled in a box of the height it had (420 px, 200 in History).
+  Checked in a browser on made-up text, light and dark: the copy button (it shows when
+  the mouse is over the box) **stays in the corner while the text scrolls** and hands
+  over the whole transcript; an entry of 239,000 characters opens as fast as before
+  (1.3 s with the waits of the script, both ways). The cost: the letters are the
+  monospaced font of `st.code`, so a text is about a tenth longer than in the old box.
+  Editing and saving a transcript in the app was not built: nobody asked for it.
 - **Download buttons are rendered OUTSIDE the click handler** — otherwise clicking one
   download makes the other disappear (a Streamlit rerun trap).
 - **A spinner instead of a download progress bar** — a polling progress bar did not track
@@ -2476,9 +2488,9 @@ log of that night). What follows is why it is the way it is.
   now only records the job, in its `on_click` callback (an `st.rerun()` from the middle
   of the script instead dropped the state of every widget drawn after it, closing open
   History entries). That run draws every control `disabled` (not part of a widget's
-  identity, so values survive) — the result box too, since editing it is a widget
-  change — and runs the job at the very end of the script, into a container under
-  Start, so the whole page is drawn first. History is an `st.fragment`: its reruns
+  identity, so values survive) and runs the job at the very end of the script, into a
+  container under Start, so the whole page is drawn first. (The result box was locked
+  too, since editing it is a widget change; since 2027-01-02 it is no widget.) History is an `st.fragment`: its reruns
   wait for the job instead of cancelling it (Streamlit never preempts a running script
   for a fragment rerun); Delete is an `on_click` callback and downloads use
   `on_click="ignore"`. Verified live: opening a History entry 5 s into a 33 s run did
@@ -3117,6 +3129,8 @@ log of that night). What follows is why it is the way it is.
   *(2026-09-25)*; one-off backfill script for saved records
 - **Playable previews** for AMR/WMA/AIFF, video and large files; fast History at 100+
   records *(2026-09-25)*
+- **The transcript is read-only and has a copy button**, next to the run and in History
+  *(2027-01-02)*
 - **Run time reported** next to the transcript and in history *(2026-07-28)*
 - **Actual tokens and cost of every run** next to the transcript and in history *(2026-09-25)*
 - **AI title** *(2026-09-29)*: an optional sidebar setting, kept across sessions, that
@@ -3939,8 +3953,8 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 - [x] **A visible Stop button next to the progress** — done 2026-09-30 (the owner's
       "uradi sada dugme stop"): "⏹ Stop" under Start while a run works, the same
       mechanism as the toolbar's Stop (§3 UI).
-- [ ] **Transcript box** (R20, S). `st.code(text, language=None, wrap_lines=True, height=…)`:
-      read-only, scrolls, has a copy button (the editable text_area silently drops edits).
+- [x] **Transcript box** (R20, S) — done 2027-01-02: read-only, scrolls, has a copy
+      button, in the Result panel and in History (§3 UI / flow).
 - [x] **Delete needs a confirmation** (R11) — done 2026-11-04, inline rather than a
       popover: Delete asks once with Cancel first, where the button was; Clean
       temporary files asks too (§3 UI, the delete bullet).
@@ -4279,6 +4293,17 @@ Collected on 2026-12-25 from the journal, the research documents and the long it
 | Model prices in `config.py` against OpenAI's pricing pages | not recorded | 2026-09-25 | | by hand |
 
 ## 6. Journal
+
+### 2027-01-02 — Five items of §5: the transcript box, `.env` against the environment, the example file, uploads named alike, a backup
+
+*Personal laptop, at night, on the branch `noc-2027-01-02` in a worktree of its own; not
+merged. Everything that ran the app's code had its own `data/`, `temp/` and `uploads/`
+and no key; no request to OpenAI.*
+
+- **Transcript box (R20).** `st.code` in the Result panel and in History instead of a text
+  box whose edits were lost (§3 UI / flow). Looked at in a browser before and after, light
+  and dark. `shoot.mjs` of the README screenshots looks for the new box; the screenshots
+  themselves were not retaken (they are out of date anyway, see below in §5).
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 

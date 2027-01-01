@@ -94,7 +94,7 @@ def test_two_runs_in_one_session_both_finish_and_are_saved(fake_openai):
     start = next(b for b in test.button if b.label == "Start Transcription")
     assert not start.disabled
     assert "progress_container" not in test.session_state
-    assert any("Transcript of talk audio" in area.value for area in test.text_area)
+    assert any("Transcript of talk audio" in box.value for box in test.code)
 
 
 _PROGRESS_SCRIPT = """
@@ -175,9 +175,9 @@ def test_a_stopped_run_still_in_its_request_keeps_the_page_locked(fake_openai):
         assert fake_openai == []  # the job is not started a second time
         # That run is already stopping; a Stop button would do nothing.
         assert not any(b.key == "stop_job" for b in test.button)
-        # Editing the result is a widget change, which would stop a job too.
-        [preview] = [a for a in test.text_area if a.label == "Transcript preview:"]
-        assert preview.disabled
+        # The result stays in sight and is no widget: editing one would stop a
+        # job too, which is why it used to be locked along with the rest.
+        assert [box.value for box in test.code] == ["An earlier result."]
     finally:
         release.set()
         worker.join()
@@ -217,7 +217,7 @@ def test_a_partial_run_shows_what_it_has_but_does_not_save_it(monkeypatch):
 
     assert any("Partial transcript — 2 of 3" in w.value for w in test.warning)
     assert any("Stopped after part 2 of 3" in e.value for e in test.error)
-    assert any("Part one." in area.value for area in test.text_area)
+    assert any("Part one." in box.value for box in test.code)
     assert db.list_transcriptions() == []
     assert test.session_state.elapsed_seconds is None
 
@@ -235,9 +235,8 @@ def test_history_entries_stay_closed_and_unloaded():
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
 
     assert len(test.main.expander) == 3
-    # Nothing inside a closed entry is built: no text boxes, no downloads.
-    # (The one text box of the page is the names' field of the Live tab.)
-    assert [box.key for box in test.text_area] == ["live_keywords"]
+    # Nothing inside a closed entry is built: no transcripts, no downloads.
+    assert not test.code
 
 
 def test_history_is_searched_and_sorted_by_date():
@@ -524,7 +523,7 @@ def test_a_retry_that_fails_early_keeps_the_partial_banner(monkeypatch):
 
     # The partial text is still on screen, so it must still be marked partial.
     assert any("Partial transcript — 1 of 3" in w.value for w in test.warning)
-    assert any("Part one." in area.value for area in test.text_area)
+    assert any("Part one." in box.value for box in test.code)
 
 
 def test_notes_described_before_a_refusal_still_reach_a_local_transcript(
