@@ -7,6 +7,7 @@ import pytest
 
 import config
 import db
+from exceptions import BackupError
 
 _SCRIPT = config.BASE_DIR / "scripts" / "serbian_latin_backfill.py"
 
@@ -85,10 +86,10 @@ def test_nothing_changes_when_the_backup_fails(monkeypatch):
     before = db_path.read_bytes()
     script = _load_script()
 
-    def failed_backup(path):
-        raise SystemExit("Backup check failed")
+    def failed_backup(path, label):
+        raise BackupError("The copy is not whole")
 
-    monkeypatch.setattr(script, "_backup", failed_backup)
-    with pytest.raises(SystemExit):
+    monkeypatch.setattr(script.db, "backup", failed_backup)
+    with pytest.raises(BackupError):
         script.backfill(db_path, apply=True)
     assert db_path.read_bytes() == before

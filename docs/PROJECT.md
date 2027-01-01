@@ -69,10 +69,10 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 | `serbian.py` | Serbian Cyrillic → Latin transliteration (pure functions; opt-in) |
 | `titles.py` | AI title of a finished transcript: the chat request (with the transcript's script named, and one retry for a title in a foreign script), cleaning the answer into a safe file name, how a title is shown per mode |
 | `usage.py` | Per-request token and cost records (transcription, vision, title, answer), totals, USD formatting; pure functions |
-| `db.py` | SQLite history (`data/transcriptions.db`) and the sidebar preferences stored with it |
+| `db.py` | SQLite history (`data/transcriptions.db`), the preferences stored with it, and a checked copy of both (`backup`) |
 | `exceptions.py` | Domain exceptions (`AppError` → `AudioProcessingError`, `TranscriptionError` → `IncompleteTranscriptionError`, `VisualContextError`, `TitleError`, `AnswerError`, `LiveError`, `OpenAIAccountError`) |
 | `logger.py` | `get_logger()` — stdlib logging (never `print()`); `enable_file_log()` — the rotating `data/logs/app.log`, keys blanked |
-| `scripts/` | Launchers: `run.bat` (Windows), `run.sh` (Linux/macOS), `create-shortcut.ps1`, `v2t.bat` / `v2t.sh` (the command line, from any folder); one-off `serbian_latin_backfill.py` |
+| `scripts/` | Launchers: `run.bat` (Windows), `run.sh` (Linux/macOS), `create-shortcut.ps1`, `v2t.bat` / `v2t.sh` (the command line, from any folder); `backup_history.py` (what `make backup` runs); one-off `serbian_latin_backfill.py` |
 | `.claude/skills/video-to-text/` | The Claude Code skill for the command line: the flow and the rules an agent follows, the app's part only (§3 Command line, last bullet) |
 | `tests/` | pytest — pure functions, SQLite, the pipeline with a fake client, headless UI (AppTest); no network, no ffmpeg |
 
@@ -2904,6 +2904,20 @@ log of that night). What follows is why it is the way it is.
   `usage_json` and `title` — and creates the `preferences` table, so existing
   databases are not lost. New columns must be nullable, since existing rows have
   no value for them.
+- **`make backup` copies the history beside itself and checks the copy** *(2027-01-02,
+  R24)*. Every copy so far was made by hand in a throwaway script before a change to
+  the rows. `db.backup()` does it in one place (the Serbian backfill script uses it too):
+  `Connection.backup()`, which reads through the `-wal` file, so the app may be open
+  (a plain file copy would miss the newest rows); the name the copies already had,
+  `data/transcriptions.db-backup-<date>-<time>[-label]`, which `.gitignore` covers; the
+  file is created exclusively, so a copy is never written over; then `integrity_check`
+  and the number of entries, counted in the same read as the copy. A copy that fails
+  either is deleted, so that no damaged file stands there looking like a good one.
+  Chosen over `VACUUM INTO`: that writes a new, smaller file, but the method was
+  already the repo's own, and a page-for-page copy is what a restore should give. It is
+  on the same disk: it protects from a mistake, not from a lost disk, and does not hold
+  `data/runs/` or `data/live/`. Nothing deletes the copies, and nothing makes one by
+  itself (§5, R57).
 - **Audio is NOT stored as a BLOB** — only the transcript and SRT text; `audio_path` is a
   best-effort reference that may disappear after a cleanup.
 - **Every run records what it actually used and cost** *(2026-09-25)* — per history row
@@ -3185,7 +3199,7 @@ log of that night). What follows is why it is the way it is.
 - **ruff: 0 errors** (down from 74), `ruff format` clean; modern ruff config (`[tool.ruff.lint]`, `target-version=py312`, plus D/RUF/PTH/T20/S)
 - **pytest: 528 tests** (DB CRUD + PRAGMAs + schema migration + preferences, AI titles and their script check, recordings from a folder, the picture of the sound and the slider that leaves part of a recording out, SRT/formatting helpers, frame selection and dedup, count/cost estimates, `.env` overrides, the OpenAI pipeline and vision step against fake clients and a fake network, the thin-chunk guard, the per-chunk log lines and records, the kept parts, the log file, the cross-check on synthetic transcripts, checkpoints, transliteration, the backfill, the upload queue and its count, batched local decoding, the questions before a delete, headless UI flows with AppTest) — no network, no ffmpeg; the regression tests were each checked to fail with their bug put back
 - **CI** (GitHub Actions): ruff + format check + pytest on Python 3.12 and 3.13 (`uv sync --locked`), plus a job with the offline engine installed
-- **Makefile**: `run` / `sync` (keeps the offline engine) / `sync-local` / `lint` / `format` / `test` / `check` / `clean` / `reset`
+- **Makefile**: `run` / `sync` (keeps the offline engine) / `sync-local` / `lint` / `format` / `test` / `check` / `backup` *(2027-01-02)* / `clean` / `reset`
 - **Localhost-only by default** (`.streamlit/config.toml`, compose `127.0.0.1`), usage statistics off *(2026-09-25)*
 - **Docker**: `Dockerfile` + `docker-compose.yml` + `.dockerignore` (ffmpeg bundled, offline backend opt-in via `INSTALL_LOCAL=true`)
 - **Launchers**: `scripts/run.bat`, `scripts/run.sh`, `scripts/create-shortcut.ps1` + icon
@@ -4026,8 +4040,10 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       after the upload, so two tabs with the same file name share them (the uploads and
       their WAVs no longer do, since 2027-01-02; a `call.mkv` and a `call.mp4` still
       share `temp/call.wav`).
-- [ ] `make backup` via `VACUUM INTO` / `Connection.backup()` plus an integrity check (R24);
-      consider a backup before automatic schema migrations (R57).
+- [x] **`make backup`** (R24) — done 2027-01-02: `db.backup()`, with the integrity check and
+      the time in the name (§3 Data).
+- [ ] Consider a backup before automatic schema migrations (R57): `db.backup()` is there
+      for it since 2027-01-02.
 - [ ] **Streamlit 1.66** (S–M, ~1 h; no urgency) — go straight to it, not 1.64: 1.64
       was assessed safe 2026-09-25 and 1.65–1.66 add nothing that breaks the app
       (assessed 2026-10-30, journal). Needs `wrap=True` on the checkboxes/buttons
@@ -4355,6 +4371,12 @@ and no key; no request to OpenAI.*
 - **Uploads named alike.** The second one's copy is `call (2).wav`, and so are a video's WAV
   and MP3; no copy is written over any more (§3 UI / flow says what reads the name). The
   six new tests fail with the old `audio.py` and `app.py`.
+- **`make backup` (R24).** A checked copy of the history beside it, with the time in its
+  name; the backfill script's own copying code is gone in its favour (§3 Data). Tried
+  on a made-up database only, with a stand-in for `uv`; damaged databases (a broken page
+  of the table, and one of a long text, which only the integrity check sees) leave no
+  copy behind. On the way: `make` with no target failed in Git Bash and on Linux, at an
+  apostrophe in the help text of `sync-live`.
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 

@@ -8,9 +8,11 @@ configured ``data_dir`` and survives the app's "Clean temporary files" action
 
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from config import PREFERENCE_OFF, PREFERENCE_ON, get_settings
+from exceptions import BackupError
 
 _DB_FILENAME = "transcriptions.db"
 
@@ -333,3 +335,66 @@ def delete_transcription(record_id: int) -> None:
     """
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM transcriptions WHERE id = ?", (record_id,))
+
+
+def _count_rows(conn: sqlite3.Connection) -> int:
+    """Return how many transcriptions an open database holds."""
+    return conn.execute("SELECT COUNT(*) FROM transcriptions").fetchone()[0]
+
+
+def backup(path: Path | None = None, label: str = "") -> tuple[Path, int]:
+    """Copy the history database beside itself, and check the copy.
+
+    With SQLite's own backup, which is safe while the app runs: a plain file
+    copy misses what is still in the ``-wal`` file. The copy is one file named
+    ``transcriptions.db-backup-<date>-<time>``, which git ignores like the
+    database; an existing file is never written over, and nothing deletes the
+    copies. Only the database is copied, not ``data/runs`` or ``data/live``.
+
+    Args:
+        path: The database; the configured history when ``None``.
+        label: What the copy was made for, put at the end of its name.
+
+    Returns:
+        The copy, and how many transcriptions it holds.
+
+    Raises:
+        BackupError: If there is no database, the copy cannot be made, or it
+            does not pass SQLite's integrity check with every row in it; a
+            copy that failed is removed.
+    """
+    path = path or _db_path()
+    if not path.is_file():
+        raise BackupError(f"There is no history to copy: {path} does not exist.")
+    stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    name = f"{path.name}-backup-{stamp}" + (f"-{label}" if label else "")
+    target = path.with_name(name)
+    try:
+        target.touch(exist_ok=False)
+    except FileExistsError as exc:
+        raise BackupError(f"{target} exists and was not written over.") from exc
+    except OSError as exc:
+        raise BackupError(f"The copy could not be made: {exc}") from exc
+    try:
+        with (
+            closing(sqlite3.connect(path)) as source,
+            closing(sqlite3.connect(target)) as copy,
+        ):
+            # One reading of the source for the count and the copy, so a row
+            # saved meanwhile does not look like one that is missing.
+            source.execute("BEGIN")
+            rows = _count_rows(source)
+            source.backup(copy)
+            source.rollback()
+            integrity = copy.execute("PRAGMA integrity_check").fetchone()[0]
+            copied = _count_rows(copy)
+    except sqlite3.Error as exc:
+        target.unlink(missing_ok=True)
+        raise BackupError(f"The copy could not be made: {exc}") from exc
+    if integrity != "ok" or copied != rows:
+        target.unlink(missing_ok=True)
+        raise BackupError(
+            f"The copy is not whole and was removed ({copied} of {rows} "
+            f"entries; integrity check: {integrity})."
+        )
+    return target, rows
