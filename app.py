@@ -1138,11 +1138,11 @@ def prepare_audio(name: str, is_audio: bool, obtain: Callable[[], Path]) -> None
     # Not prepared yet, or a working copy was deleted meanwhile (they are
     # cleared after a day — an upload's copy can go a little before its WAV):
     # prepare it again from the source.
-    stem = _safe_stem(name)
     extension = Path(name).suffix.lower().lstrip(".")
     try:
         if is_audio:
             source = obtain()
+            stem = _safe_stem(source.name)
             size_mb = source.stat().st_size / (1024 * 1024)
             if extension in BROWSER_UNPLAYABLE_AUDIO or size_mb > PREVIEW_ABOVE_MB:
                 with st.spinner("Preparing a playable preview…", show_time=True):
@@ -1153,6 +1153,9 @@ def prepare_audio(name: str, is_audio: bool, obtain: Callable[[], Path]) -> None
         else:
             with st.spinner("Extracting audio from video...", show_time=True):
                 source = obtain()
+                # After the copy, not the upload: of two uploads named alike each
+                # has a copy of its own, and so its own WAV and MP3 as well.
+                stem = _safe_stem(source.name)
                 # Kept so on-screen context can go back to the video for frames.
                 st.session_state.video_path = source
                 wav = audio.to_wav(source, get_settings().temp_dir / f"{stem}.wav")
@@ -2065,13 +2068,22 @@ def _queue_notices() -> list[tuple[str, str]]:
     return notices
 
 
-def render_results(disabled: bool = False) -> None:
-    """Render the transcript preview and download buttons from session state.
+def _transcript_box(text: str, height: int) -> None:
+    """Show a finished transcript: read-only, in a box that scrolls and copies.
+
+    Not a ``st.text_area``: it took edits and dropped them without a word, as
+    neither the downloads nor History read them back, and an edit is a widget
+    change, which stops a running job.
 
     Args:
-        disabled: True while a job runs — editing the preview is a widget
-            change, which would stop the job.
+        text: The transcript.
+        height: The box's height in pixels; a longer text scrolls in it.
     """
+    st.code(text, language=None, wrap_lines=True, height=height)
+
+
+def render_results() -> None:
+    """Render the transcript and its download buttons from session state."""
     st.subheader(":material/description: Result")
     transcript_path: Path | None = st.session_state.transcript_path
     if not transcript_path or not transcript_path.exists():
@@ -2094,12 +2106,7 @@ def render_results(disabled: bool = False) -> None:
     if title:
         st.caption(f":material/label: AI title: {title}")
 
-    st.text_area(
-        "Transcript preview:",
-        transcript_path.read_text(encoding="utf-8"),
-        height=420,
-        disabled=disabled,
-    )
+    _transcript_box(transcript_path.read_text(encoding="utf-8"), height=420)
     filename: str | None = st.session_state.original_filename
     stem = _download_stem(filename, title) if filename else transcript_path.stem
     srt_path: Path | None = st.session_state.srt_path
@@ -3023,7 +3030,7 @@ def render_transcribe_tab() -> tuple[Any | None, dict[str, Any] | None]:
                     render_run_notices()
 
     with right, st.container(border=True):
-        render_results(disabled=running)
+        render_results()
     return job_area, params
 
 
@@ -3271,12 +3278,7 @@ def render_history_tab() -> None:
                 continue
             base_name = _download_stem(full["filename"], full["title"])
 
-            st.text_area(
-                "Transcript",
-                full["transcript"],
-                height=200,
-                key=f"hist_txt_{record['id']}",
-            )
+            _transcript_box(full["transcript"], height=200)
             with st.container(horizontal=True):
                 st.download_button(
                     label="Download transcript (.txt)",

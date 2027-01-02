@@ -401,8 +401,8 @@ async function recordVideo(end) {
   // 4. The transcript: its first line says which part was transcribed.
   await scrollMain(130);
   const note = await page.evaluate(() => {
-    const area = [...document.querySelectorAll("textarea")].find((t) =>
-      t.value.includes("Transcribed"),
+    const area = [...document.querySelectorAll('[data-testid="stCode"]')].find((t) =>
+      t.textContent.includes("Transcribed"),
     );
     const r = area.getBoundingClientRect();
     return { x: r.left + r.width * 0.8, y: r.top + 28 }; // past the line's end

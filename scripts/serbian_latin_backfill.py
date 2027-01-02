@@ -17,14 +17,15 @@ import argparse
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 
 # Run from the repo root or from scripts/: the app modules live one level up.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import db
 import serbian
 from config import get_settings
+from exceptions import BackupError
 from logger import get_logger
 
 logger = get_logger("backfill")
@@ -33,33 +34,6 @@ logger = get_logger("backfill")
 def _cyrillic_letters(text: str | None) -> int:
     """Count Cyrillic letters in a text (0 for ``None``)."""
     return sum(1 for char in text or "" if "\u0400" <= char <= "\u04ff")
-
-
-def _backup(db_path: Path) -> Path:
-    """Copy the database with SQLite's backup API and verify the copy.
-
-    Args:
-        db_path: The live database.
-
-    Returns:
-        Path to the verified copy.
-
-    Raises:
-        SystemExit: If the copy is incomplete or damaged.
-    """
-    stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    target = db_path.with_name(f"{db_path.name}-backup-{stamp}-serbian-latin")
-    with (
-        closing(sqlite3.connect(db_path)) as source,
-        closing(sqlite3.connect(target)) as copy,
-    ):
-        source.backup(copy)
-        rows = source.execute("SELECT COUNT(*) FROM transcriptions").fetchone()[0]
-        copied = copy.execute("SELECT COUNT(*) FROM transcriptions").fetchone()[0]
-        integrity = copy.execute("PRAGMA integrity_check").fetchone()[0]
-    if rows != copied or integrity != "ok":
-        raise SystemExit(f"Backup check failed ({copied}/{rows} rows, {integrity})")
-    return target
 
 
 def backfill(db_path: Path, apply: bool) -> list[int]:
@@ -71,6 +45,10 @@ def backfill(db_path: Path, apply: bool) -> list[int]:
 
     Returns:
         The ids of the rows that need (or got) the change.
+
+    Raises:
+        BackupError: If the database could not be copied first; nothing is
+            changed then.
     """
     # Read-only until a change is actually requested and backed up.
     readonly = f"{db_path.resolve().as_uri()}?mode=ro"
@@ -99,8 +77,8 @@ def backfill(db_path: Path, apply: bool) -> list[int]:
         )
         return [record_id for record_id, *_ in changes]
 
-    backup = _backup(db_path)
-    logger.info("Backup: %s", backup)
+    copy, _ = db.backup(db_path, label="serbian-latin")
+    logger.info("Backup: %s", copy)
     with closing(sqlite3.connect(db_path)) as conn, conn:
         for record_id, _, new_transcript, new_srt in changes:
             conn.execute(
@@ -121,7 +99,10 @@ def main() -> None:
     db_path = get_settings().data_dir / "transcriptions.db"
     if not db_path.exists():
         raise SystemExit(f"No database at {db_path}")
-    backfill(db_path, apply=args.apply)
+    try:
+        backfill(db_path, apply=args.apply)
+    except BackupError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 if __name__ == "__main__":

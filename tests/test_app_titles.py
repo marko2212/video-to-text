@@ -434,6 +434,13 @@ def _title_button(test: AppTest):
     )
 
 
+def test_an_open_entry_shows_its_transcript_read_only():
+    test = _open_entry(_saved_row())
+    assert [box.value for box in test.code] == ["We went over the budget."]
+    # Only the names' field of the Live tab can be typed into.
+    assert [field.key for field in test.text_area] == ["live_keywords"]
+
+
 def test_a_saved_transcript_gets_a_title_from_history(title_requests):
     _prefer(config.TITLE_MODE_REPLACE)
     row_id = _saved_row()

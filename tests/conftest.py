@@ -18,9 +18,8 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("TEMP_DIR", str(tmp_path / "temp"))
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     # Pin the overridable settings, so a developer's own .env cannot change
-    # what the tests assert (and CI, which has no .env, agrees with them).
-    # load_dotenv(override=True) has already copied .env into the environment,
-    # and pydantic would read the file again, so both routes are closed.
+    # what the tests assert (and CI, which has no .env, agrees with them): the
+    # file is not read at all, and the environment is cleared of the others.
     monkeypatch.setitem(config.Settings.model_config, "env_file", None)
     monkeypatch.setenv("FRAME_MAX_COUNT", str(config.DEFAULT_FRAME_MAX_COUNT))
     monkeypatch.delenv("SEGMENT_DURATION_MINUTES", raising=False)

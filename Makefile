@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help run sync sync-local sync-live lock upgrade upgrade-package lint format fix test check clean clean-venv reset
+.PHONY: help run sync sync-local sync-live lock upgrade upgrade-package lint format fix test check backup clean clean-venv reset
 
 # --isolated: a python outside .venv, so clean-venv can delete .venv on Windows
 # (a running .venv python cannot delete itself and left a broken venv behind).
@@ -20,7 +20,7 @@ help:
 	@echo   make run                         - Start Streamlit app
 	@echo   make sync                        - Install dependencies from uv.lock, keeping the offline engine if installed
 	@echo   make sync-local                  - Install dependencies plus the offline engine
-	@echo   make sync-live                   - Install dependencies plus the live transcript's sound capture
+	@echo   make sync-live                   - Install dependencies plus the sound capture of the live transcript
 	@echo   make lock                        - Refresh uv.lock without upgrading
 	@echo   make upgrade                     - Upgrade all deps to latest allowed versions
 	@echo   make upgrade-package PKG=openai  - Upgrade one package and sync
@@ -29,6 +29,7 @@ help:
 	@echo   make fix                         - Auto-fix lint issues
 	@echo   make test                        - Run the pytest suite
 	@echo   make check                       - Lint + format check + tests, the CI gate
+	@echo   make backup                      - Copy the history database beside itself and check the copy
 	@echo   make clean                       - Remove temp/, uploads/ contents and __pycache__
 	@echo   make clean-venv                  - Remove .venv
 	@echo   make reset                       - clean-venv + sync
@@ -72,6 +73,10 @@ check:
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run pytest
+
+# --no-sync: a copy of the history must not change the installed packages.
+backup:
+	uv run --no-sync python scripts/backup_history.py
 
 clean:
 	$(PYTHON_NO_PROJECT) -c "import pathlib, shutil; [shutil.rmtree(p, ignore_errors=True) for p in pathlib.Path('.').rglob('__pycache__')]; [shutil.rmtree(d, ignore_errors=True) or pathlib.Path(d).mkdir(exist_ok=True) for d in ('temp', 'uploads')]"

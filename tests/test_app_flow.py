@@ -64,7 +64,7 @@ def fake_openai(monkeypatch):
     return calls
 
 
-def test_a_same_name_upload_with_new_content_replaces_the_old_file(fake_openai):
+def test_a_same_name_upload_with_new_content_is_the_file_transcribed(fake_openai):
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
     _upload(test, "call.wav", b"first recording")
     _start(test)
@@ -94,7 +94,7 @@ def test_two_runs_in_one_session_both_finish_and_are_saved(fake_openai):
     start = next(b for b in test.button if b.label == "Start Transcription")
     assert not start.disabled
     assert "progress_container" not in test.session_state
-    assert any("Transcript of talk audio" in area.value for area in test.text_area)
+    assert any("Transcript of talk audio" in box.value for box in test.code)
 
 
 _PROGRESS_SCRIPT = """
@@ -175,9 +175,9 @@ def test_a_stopped_run_still_in_its_request_keeps_the_page_locked(fake_openai):
         assert fake_openai == []  # the job is not started a second time
         # That run is already stopping; a Stop button would do nothing.
         assert not any(b.key == "stop_job" for b in test.button)
-        # Editing the result is a widget change, which would stop a job too.
-        [preview] = [a for a in test.text_area if a.label == "Transcript preview:"]
-        assert preview.disabled
+        # The result stays in sight and is no widget: editing one would stop a
+        # job too, which is why it used to be locked along with the rest.
+        assert [box.value for box in test.code] == ["An earlier result."]
     finally:
         release.set()
         worker.join()
@@ -217,7 +217,7 @@ def test_a_partial_run_shows_what_it_has_but_does_not_save_it(monkeypatch):
 
     assert any("Partial transcript — 2 of 3" in w.value for w in test.warning)
     assert any("Stopped after part 2 of 3" in e.value for e in test.error)
-    assert any("Part one." in area.value for area in test.text_area)
+    assert any("Part one." in box.value for box in test.code)
     assert db.list_transcriptions() == []
     assert test.session_state.elapsed_seconds is None
 
@@ -235,9 +235,8 @@ def test_history_entries_stay_closed_and_unloaded():
     test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
 
     assert len(test.main.expander) == 3
-    # Nothing inside a closed entry is built: no text boxes, no downloads.
-    # (The one text box of the page is the names' field of the Live tab.)
-    assert [box.key for box in test.text_area] == ["live_keywords"]
+    # Nothing inside a closed entry is built: no transcripts, no downloads.
+    assert not test.code
 
 
 def test_history_is_searched_and_sorted_by_date():
@@ -524,7 +523,7 @@ def test_a_retry_that_fails_early_keeps_the_partial_banner(monkeypatch):
 
     # The partial text is still on screen, so it must still be marked partial.
     assert any("Partial transcript — 1 of 3" in w.value for w in test.warning)
-    assert any("Part one." in area.value for area in test.text_area)
+    assert any("Part one." in box.value for box in test.code)
 
 
 def test_notes_described_before_a_refusal_still_reach_a_local_transcript(
@@ -1617,6 +1616,41 @@ def test_a_file_that_fails_stops_the_queue_and_start_goes_on_from_it(monkeypatch
         "b.wav",
         "c.wav",
     ]
+
+
+def test_uploads_named_alike_keep_a_copy_each(fake_openai):
+    """A recorder that reuses names: the second overwrote the first's copy."""
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    _upload_several(test, ("call.wav", b"first"), ("call.wav", b"second"))
+    _start(test)
+
+    assert fake_openai == [b"first", b"second"]
+    uploads = config.get_settings().upload_dir
+    assert (uploads / "call.wav").read_bytes() == b"first"
+    assert (uploads / "call (2).wav").read_bytes() == b"second"
+    # History and the page keep the name the file was uploaded under; the row
+    # says which copy it was made from.
+    rows = [db.get_transcription(r["id"]) for r in db.list_transcriptions()]
+    assert {(r["filename"], r["transcript"], r["audio_path"]) for r in rows} == {
+        ("call.wav", "Transcript of first", str(uploads / "call.wav")),
+        ("call.wav", "Transcript of second", str(uploads / "call (2).wav")),
+    }
+    assert test.session_state.original_filename == "call.wav"
+
+
+def test_videos_named_alike_keep_an_extracted_wav_each(fake_openai, monkeypatch):
+    monkeypatch.setattr(audio, "to_wav", _copy_as_wav)
+    monkeypatch.setattr(audio, "to_preview", _copy_as_wav)
+    test = AppTest.from_string(_APP, default_timeout=_TIMEOUT).run()
+    _upload_several(test, ("meeting.mkv", b"first"), ("meeting.mkv", b"second"))
+    _start(test)
+
+    assert fake_openai == [b"first", b"second"]
+    settings = config.get_settings()
+    assert (settings.upload_dir / "meeting.mkv").read_bytes() == b"first"
+    assert (settings.upload_dir / "meeting (2).mkv").read_bytes() == b"second"
+    assert (settings.temp_dir / "meeting.wav").read_bytes() == b"first"
+    assert (settings.temp_dir / "meeting (2).wav").read_bytes() == b"second"
 
 
 def test_a_file_added_after_the_queue_finished_is_taken_next(fake_openai):

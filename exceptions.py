@@ -86,6 +86,10 @@ class VisualContextError(AppError):
     usage_record: dict | None = None
 
 
+class BackupError(AppError):
+    """Raised when the history cannot be copied, or its copy is not whole."""
+
+
 class FilePickerError(AppError):
     """Raised when the computer's own file window cannot be shown or used."""
 

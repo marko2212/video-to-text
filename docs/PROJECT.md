@@ -69,10 +69,10 @@ pydub + **ffmpeg** · Pydantic Settings · SQLite · **uv** (dependencies) · **
 | `serbian.py` | Serbian Cyrillic → Latin transliteration (pure functions; opt-in) |
 | `titles.py` | AI title of a finished transcript: the chat request (with the transcript's script named, and one retry for a title in a foreign script), cleaning the answer into a safe file name, how a title is shown per mode |
 | `usage.py` | Per-request token and cost records (transcription, vision, title, answer), totals, USD formatting; pure functions |
-| `db.py` | SQLite history (`data/transcriptions.db`) and the sidebar preferences stored with it |
+| `db.py` | SQLite history (`data/transcriptions.db`), the preferences stored with it, and a checked copy of both (`backup`) |
 | `exceptions.py` | Domain exceptions (`AppError` → `AudioProcessingError`, `TranscriptionError` → `IncompleteTranscriptionError`, `VisualContextError`, `TitleError`, `AnswerError`, `LiveError`, `OpenAIAccountError`) |
 | `logger.py` | `get_logger()` — stdlib logging (never `print()`); `enable_file_log()` — the rotating `data/logs/app.log`, keys blanked |
-| `scripts/` | Launchers: `run.bat` (Windows), `run.sh` (Linux/macOS), `create-shortcut.ps1`, `v2t.bat` / `v2t.sh` (the command line, from any folder); one-off `serbian_latin_backfill.py` |
+| `scripts/` | Launchers: `run.bat` (Windows), `run.sh` (Linux/macOS), `create-shortcut.ps1`, `v2t.bat` / `v2t.sh` (the command line, from any folder); `backup_history.py` (what `make backup` runs); one-off `serbian_latin_backfill.py` |
 | `.claude/skills/video-to-text/` | The Claude Code skill for the command line: the flow and the rules an agent follows, the app's part only (§3 Command line, last bullet) |
 | `tests/` | pytest — pure functions, SQLite, the pipeline with a fake client, headless UI (AppTest); no network, no ffmpeg |
 
@@ -952,6 +952,24 @@ as it stands to a chat model (ask.py)
   into a sidebar password field (**session only, never written to disk**). *Reason: anyone
   cloning the repo must be able to run it immediately, and the offline engine needs no key
   at all.*
+- **The environment wins over `.env`, and `.env` is the app folder's own** *(2027-01-02,
+  R34)*. `config.py` called `load_dotenv(override=True)` at import, left from the first
+  refactor, with no reason written down. It copied the whole file over the environment,
+  so a scratch `DATA_DIR` given to one run gave way to the real one of `.env` (the very
+  thing the invariant on confidential data relies on), an empty `OPENAI_API_KEY=` line
+  blanked a key set outside, the key went to every child process, and the file was
+  looked for from `config.py`'s folder upwards (a worktree found the main clone's) with
+  a second look, by Pydantic, in the current folder (the command line run from another
+  project read that project's `.env` for whatever ours left out). Now only
+  `env_file=BASE_DIR / ".env"`. What holds, each held by `tests/test_config.py` in a real
+  process: a variable with a value, then the file, then the default; **an emptied or
+  deleted variable still comes back from the file**, so hiding the key that way does not
+  work (CLAUDE.md, Invariants); nothing is copied into the environment. *What this
+  costs:* a variable some library reads by itself (`OPENAI_BASE_URL`, `HF_TOKEN`, a
+  proxy) no longer works from `.env`, only from the environment; README says so. A key
+  typed into the page still reaches a live session as `LIVE_API_KEY`: it stands in only
+  for a missing one. `python-dotenv` stays in `pyproject.toml`: Pydantic reads the file
+  with it.
 
 ### Command line and the shared run *(2026-11-15)*
 - **A command line, not an HTTP API or an MCP server — for now.** The owner wants to tell
@@ -1269,9 +1287,10 @@ log of that night). What follows is why it is the way it is.
   that was forgotten listened for four hours; and a session started from the command
   line was the caller's own child, not a process of its own (the skill ran it as a
   background command of Claude's app). A key typed into the sidebar reaches it through the
-  environment, never the command line, and as `LIVE_API_KEY`: `OPENAI_API_KEY` would be
-  replaced by the session's own `load_dotenv(override=True)` with what `.env` says, an
-  empty line included. The page passes `--quiet`, so the meeting's text is not copied
+  environment, never the command line, and as `LIVE_API_KEY`, not `OPENAI_API_KEY`: until
+  2027-01-02 the session's own `.env` replaced that one, an empty line included, and now
+  it would win over the file, while a typed key only stands in for a missing one. The
+  page passes `--quiet`, so the meeting's text is not copied
   into `process.log`, and always says what its fields mean (`--any-language`,
   `--no-keywords` for an emptied one) instead of leaving that to `.env`.
 - **Paragraphs are written in the order the turns were spoken**, whatever order their
@@ -1317,11 +1336,11 @@ log of that night). What follows is why it is the way it is.
   under the box. It is registered at each draw, not once at import: the registry belongs
   to the running server, which a test that imports `app` found out ("not registered"),
   and the same definition given again is neither an error nor a warning. Not
-  `st.code(height=…)`, which may keep its own button in place but has no "follow the
-  newest text". The fragment runs only while a session does. **The tab
-  is offered only where the folder source is** (`_local_files_allowed`): a hosted copy
-  would listen to its server's sound card with the owner's key, which an existing test of
-  that rule caught. While a recording is transcribed on the same page, the tab's controls
+  `st.code(height=…)`, which keeps its own button in place (seen 2027-01-02, on the
+  finished transcript) but has no "follow the newest text". The fragment runs only while
+  a session does. **The tab is offered only where the folder source is**
+  (`_local_files_allowed`): a hosted copy would listen to its server's sound card with the
+  owner's key, which an existing test of that rule caught. While a recording is transcribed on the same page, the tab's controls
   are locked and its view waits (fragments wait for the script thread); the session
   itself goes on, and a second browser tab shows it. The tab's fields and the chosen
   answer model keep their values through Start and Stop: their keys are assigned to
@@ -2465,6 +2484,18 @@ log of that night). What follows is why it is the way it is.
   old "Extract Audio" button is gone), but transcription stays an **explicit click**.
   *Reason: that is where the model and timestamp options are chosen, and it prevents every
   dropped file from immediately spending API credits.*
+- **A finished transcript is shown in `st.code`, not in a text box** *(2027-01-02, R20)*.
+  The Result panel and an open History entry used `st.text_area`: it took edits and
+  dropped them without a word (the downloads read the file and the database, never the
+  box), and an edit was a widget change, which stops a running job. Now
+  `app._transcript_box` draws `st.code(text, language=None, wrap_lines=True, height=…)`:
+  read-only, wrapped, scrolled in a box of the height it had (420 px, 200 in History).
+  Checked in a browser on made-up text, light and dark: the copy button (it shows when
+  the mouse is over the box) **stays in the corner while the text scrolls** and hands
+  over the whole transcript; an entry of 239,000 characters opens as fast as before
+  (1.3 s with the waits of the script, both ways). The cost: the letters are the
+  monospaced font of `st.code`, so a text is 10 to 15 % longer than in the old box.
+  Editing and saving a transcript in the app was not built: nobody asked for it.
 - **Download buttons are rendered OUTSIDE the click handler** — otherwise clicking one
   download makes the other disappear (a Streamlit rerun trap).
 - **A spinner instead of a download progress bar** — a polling progress bar did not track
@@ -2476,10 +2507,10 @@ log of that night). What follows is why it is the way it is.
   now only records the job, in its `on_click` callback (an `st.rerun()` from the middle
   of the script instead dropped the state of every widget drawn after it, closing open
   History entries). That run draws every control `disabled` (not part of a widget's
-  identity, so values survive) — the result box too, since editing it is a widget
-  change — and runs the job at the very end of the script, into a container under
-  Start, so the whole page is drawn first. History is an `st.fragment`: its reruns
-  wait for the job instead of cancelling it (Streamlit never preempts a running script
+  identity, so values survive) and runs the job at the very end of the script, into a
+  container under Start, so the whole page is drawn first. (The result box was locked
+  too, since editing it is a widget change; since 2027-01-02 it is no widget.)
+  History is an `st.fragment`: its reruns wait for the job instead of cancelling it (Streamlit never preempts a running script
   for a fragment rerun); Delete is an `on_click` callback and downloads use
   `on_click="ignore"`. Verified live: opening a History entry 5 s into a 33 s run did
   not stop it.
@@ -2562,6 +2593,20 @@ log of that night). What follows is why it is the way it is.
   names, and a new `call.wav` used to be ignored in favour of the old one, then
   transcribed, billed and saved under the new upload. Clearing the uploader keeps the
   last result on screen.
+- **Uploads named alike keep a copy each** *(2027-01-02)*. A copy in `uploads/` is never
+  written over: a different file of a taken name becomes `call (2).wav`, the same file
+  uploaded again uses the copy it has (compared byte by byte after its size) and makes it
+  count as new for the one-day clean-up. The name is taken with exclusive creation, so
+  two tabs cannot both get it: until now the second tab's `call.wav` replaced the one the
+  first tab was transcribing. A video's WAV and the player's MP3 are named after the
+  copy, so they no longer overwrite each other either. What reads the name, checked:
+  History and the downloads keep the name as uploaded (`filename`), and the row's
+  `audio_path` says which copy it was; the saved parts of an unfinished run are keyed by
+  the audio's content, so a resume does not depend on it; the clean-ups take everything
+  in `uploads/` by age, or all of it. `rename` on the command line changes both rows of
+  one name unless `--id` is given, as before, and leaves the `audio_path` of a numbered
+  copy as it is (it goes within a day). The "Download extracted audio" file of a second
+  one is called `call (2).wav`.
 - **Several uploads are a queue, taken one at a time — not in parallel** *(2026-11-03)*.
   The uploader accepts several files. The page works on the first not yet transcribed
   in this session (`queue_done`, their ids), prepares and shows it exactly as it would a
@@ -2859,6 +2904,20 @@ log of that night). What follows is why it is the way it is.
   `usage_json` and `title` — and creates the `preferences` table, so existing
   databases are not lost. New columns must be nullable, since existing rows have
   no value for them.
+- **`make backup` copies the history beside itself and checks the copy** *(2027-01-02,
+  R24)*. Every copy so far was made by hand in a throwaway script before a change to
+  the rows. `db.backup()` does it in one place (the Serbian backfill script uses it too):
+  `Connection.backup()`, which reads through the `-wal` file, so the app may be open
+  (a plain file copy would miss the newest rows); the name the copies already had,
+  `data/transcriptions.db-backup-<date>-<time>[-label]`, which `.gitignore` covers; the
+  file is created exclusively, so a copy is never written over; then `integrity_check`
+  and the number of entries, counted in the same read as the copy. A copy that fails
+  either is deleted, so that no damaged file stands there looking like a good one.
+  Chosen over `VACUUM INTO`: that writes a new, smaller file, but the method was
+  already the repo's own, and a page-for-page copy is what a restore should give. It is
+  on the same disk: it protects from a mistake, not from a lost disk, and does not hold
+  `data/runs/` or `data/live/`. Nothing deletes the copies, and nothing makes one by
+  itself (§5, R57).
 - **Audio is NOT stored as a BLOB** — only the transcript and SRT text; `audio_path` is a
   best-effort reference that may disappear after a cleanup.
 - **Every run records what it actually used and cost** *(2026-09-25)* — per history row
@@ -3117,6 +3176,8 @@ log of that night). What follows is why it is the way it is.
   *(2026-09-25)*; one-off backfill script for saved records
 - **Playable previews** for AMR/WMA/AIFF, video and large files; fast History at 100+
   records *(2026-09-25)*
+- **The transcript is read-only and has a copy button**, next to the run and in History
+  *(2027-01-02)*
 - **Run time reported** next to the transcript and in history *(2026-07-28)*
 - **Actual tokens and cost of every run** next to the transcript and in history *(2026-09-25)*
 - **AI title** *(2026-09-29)*: an optional sidebar setting, kept across sessions, that
@@ -3136,9 +3197,9 @@ log of that night). What follows is why it is the way it is.
 **Quality / infrastructure**
 - Modular refactor (config/audio/transcribe/align/db/exceptions/logger), type hints + docstrings
 - **ruff: 0 errors** (down from 74), `ruff format` clean; modern ruff config (`[tool.ruff.lint]`, `target-version=py312`, plus D/RUF/PTH/T20/S)
-- **pytest: 528 tests** (DB CRUD + PRAGMAs + schema migration + preferences, AI titles and their script check, recordings from a folder, the picture of the sound and the slider that leaves part of a recording out, SRT/formatting helpers, frame selection and dedup, count/cost estimates, `.env` overrides, the OpenAI pipeline and vision step against fake clients and a fake network, the thin-chunk guard, the per-chunk log lines and records, the kept parts, the log file, the cross-check on synthetic transcripts, checkpoints, transliteration, the backfill, the upload queue and its count, batched local decoding, the questions before a delete, headless UI flows with AppTest) — no network, no ffmpeg; the regression tests were each checked to fail with their bug put back
+- **pytest: 936 tests** *(2027-01-02)* (DB CRUD + PRAGMAs + schema migration + preferences, AI titles and their script check, recordings from a folder, the picture of the sound and the slider that leaves part of a recording out, SRT/formatting helpers, frame selection and dedup, count/cost estimates, `.env` overrides, the OpenAI pipeline and vision step against fake clients and a fake network, the thin-chunk guard, the per-chunk log lines and records, the kept parts, the log file, the cross-check on synthetic transcripts, checkpoints, transliteration, the backfill, the upload queue and its count, batched local decoding, the questions before a delete, headless UI flows with AppTest) — no network, no ffmpeg; the regression tests were each checked to fail with their bug put back
 - **CI** (GitHub Actions): ruff + format check + pytest on Python 3.12 and 3.13 (`uv sync --locked`), plus a job with the offline engine installed
-- **Makefile**: `run` / `sync` (keeps the offline engine) / `sync-local` / `lint` / `format` / `test` / `check` / `clean` / `reset`
+- **Makefile**: `run` / `sync` (keeps the offline engine) / `sync-local` / `lint` / `format` / `test` / `check` / `backup` *(2027-01-02)* / `clean` / `reset`
 - **Localhost-only by default** (`.streamlit/config.toml`, compose `127.0.0.1`), usage statistics off *(2026-09-25)*
 - **Docker**: `Dockerfile` + `docker-compose.yml` + `.dockerignore` (ffmpeg bundled, offline backend opt-in via `INSTALL_LOCAL=true`)
 - **Launchers**: `scripts/run.bat`, `scripts/run.sh`, `scripts/create-shortcut.ps1` + icon
@@ -3939,18 +4000,16 @@ pušuj"). Gate: 210 tests pass, ruff clean.
 - [x] **A visible Stop button next to the progress** — done 2026-09-30 (the owner's
       "uradi sada dugme stop"): "⏹ Stop" under Start while a run works, the same
       mechanism as the toolbar's Stop (§3 UI).
-- [ ] **Transcript box** (R20, S). `st.code(text, language=None, wrap_lines=True, height=…)`:
-      read-only, scrolls, has a copy button (the editable text_area silently drops edits).
+- [x] **Transcript box** (R20, S) — done 2027-01-02: read-only, scrolls, has a copy
+      button, in the Result panel and in History (§3 UI / flow).
 - [x] **Delete needs a confirmation** (R11) — done 2026-11-04, inline rather than a
       popover: Delete asks once with Cancel first, where the button was; Clean
       temporary files asks too (§3 UI, the delete bullet).
 - [ ] **Several recordings from the folder source** (S–M). The queue takes uploads
       only; the folder source still picks one recording. A multi-select there could
       feed the same queue (`queue_done` by path instead of upload id).
-- [ ] **Same-name uploads in one queue** (S). Two uploads named alike overwrite each
-      other's copy in `uploads/`; each is still transcribed from its own bytes in turn
-      and History keeps each text, so only the working copy is lost. A suffix on the
-      second name would keep both.
+- [x] **Same-name uploads in one queue** (S) — done 2027-01-02: the second one's copy is
+      `call (2).wav`, its WAV and MP3 likewise (§3 UI / flow).
 - [ ] **Search in history** (R23, S–M). Filename and text, with diacritic and script folding.
 - [ ] **Parallel API calls** (R16, M). Thread pools for chunks (3–4) and frames (6–8),
       progress reported on the script thread; start frame extraction while chunks run.
@@ -3977,10 +4036,14 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       a genuine return to an earlier slide.
 
 ### P4 — hygiene
-- [ ] Rest of R07: transcript output files (`temp/transcript_<name>.txt`) and uploads are
-      still named after the upload, so two tabs with the same file name share them.
-- [ ] `make backup` via `VACUUM INTO` / `Connection.backup()` plus an integrity check (R24);
-      consider a backup before automatic schema migrations (R57).
+- [ ] Rest of R07: transcript output files (`temp/transcript_<name>.txt`) are still named
+      after the upload, so two tabs with the same file name share them (the uploads and
+      their WAVs no longer do, since 2027-01-02; a `call.mkv` and a `call.mp4` still
+      share `temp/call.wav`).
+- [x] **`make backup`** (R24) — done 2027-01-02: `db.backup()`, with the integrity check and
+      the time in the name (§3 Data).
+- [ ] Consider a backup before automatic schema migrations (R57): `db.backup()` is there
+      for it since 2027-01-02.
 - [ ] **Streamlit 1.66** (S–M, ~1 h; no urgency) — go straight to it, not 1.64: 1.64
       was assessed safe 2026-09-25 and 1.65–1.66 add nothing that breaks the app
       (assessed 2026-10-30, journal). Needs `wrap=True` on the checkboxes/buttons
@@ -3989,8 +4052,11 @@ pušuj"). Gate: 210 tests pass, ruff clean.
       then retake the screenshots with `run.ps1` and compare. Consider
       `streamlit[performance]` (1.66 made `httptools` optional). If staying on 1.56, bump
       tornado and pillow instead (R31).
-- [ ] Config and repo: `load_dotenv(override=True)` → `env_file=BASE_DIR / ".env"` (R34);
-      `.env.example` without a fake key (R37); duplicated constants (R46 rest);
+- [x] **`load_dotenv(override=True)` → `env_file=BASE_DIR / ".env"`** (R34) — done
+      2027-01-02: the environment wins over the file (§3 Configuration).
+- [x] **`.env.example` without a fake key** (R37) — done 2027-01-02: the line is empty,
+      which counts as not set.
+- [ ] Config and repo: duplicated constants (R46 rest);
       `.gitattributes` with `*.sh text eol=lf` (R54); current action versions and a pinned
       setup-uv (R33 rest); Docker cache, non-root user, `.env` passing and a `temp/` volume
       so checkpoints survive a recreated container (R53); openai SDK bump and jiter for
@@ -4279,6 +4345,41 @@ Collected on 2026-12-25 from the journal, the research documents and the long it
 | Model prices in `config.py` against OpenAI's pricing pages | not recorded | 2026-09-25 | | by hand |
 
 ## 6. Journal
+
+### 2027-01-02 — Five items of §5: the transcript box, `.env` against the environment, the example file, uploads named alike, a backup
+
+*Personal laptop, at night, on the branch `noc-2027-01-02` in a worktree of its own; not
+merged. Everything that ran the app's code had its own `data/`, `temp/` and `uploads/`
+and no key; no request to OpenAI.*
+
+- **Transcript box (R20).** `st.code` in the Result panel and in History instead of a text
+  box whose edits were lost (§3 UI / flow). Looked at in a browser before and after, light
+  and dark. `shoot.mjs` of the README screenshots looks for the new box; the screenshots
+  themselves were not retaken (they are out of date already: §5, "Carried over").
+- **`.env` and the environment (R34).** `load_dotenv(override=True)` is gone: a variable
+  with a value now wins over `.env`, and only the app folder's file is read. Nothing in §3
+  asked for the old order; the one decision that mentions it (`LIVE_API_KEY`) worked
+  around it. With the old `config.py` three of the five new tests fail. The rule about the
+  key keeps its point: emptied or deleted, `OPENAI_API_KEY` still comes back from `.env`.
+  To look at on each laptop: whether `.env` holds a variable that is not the app's own
+  (`OPENAI_BASE_URL`, `HF_TOKEN`), and whether Windows itself has an `OPENAI_API_KEY`,
+  which would now be the one used (this laptop has none).
+- **`.env.example` (R37).** Copied and left as it was, its `<your_openai_api_key_here>` was
+  taken for a key: the page said "Loaded from `.env`", offered no field, and OpenAI refused
+  the first run. The line is now empty, which the settings read as not set, so the page
+  asks for a key.
+- **Uploads named alike.** The second one's copy is `call (2).wav`, and so are a video's WAV
+  and MP3; no copy is written over any more (§3 UI / flow says what reads the name). The
+  six new tests fail with the old `audio.py` and `app.py`.
+- **`make backup` (R24).** A checked copy of the history beside it, with the time in its
+  name; the backfill script's own copying code is gone in its favour (§3 Data). Tried
+  on a made-up database only, with a stand-in for `uv`; damaged databases (a broken page
+  of the table, and one of a long text, which only the integrity check sees) leave no
+  copy behind. On the way: `make` with no target failed in Git Bash and on Linux, at an
+  apostrophe in the help text of `sync-live`.
+- **Checked:** 936 tests (20 new) with ffmpeg and without it on the PATH, `ruff check` and
+  `ruff format --check` clean; Python 3.13 on Windows only (3.12 and Linux are CI's, once
+  there is a pull request).
 
 ### 2026-12-30 — The Live tab's tests wait 30 seconds for a page, as the flow tests do
 
@@ -6240,6 +6341,7 @@ Looked at read-only in History (flags, times and word counts only): row 241's `�
 the 461 words its check added, 197 were in a part the guard never flagged (108 words/min
 against about 155; §5 P1, the owner decides).
 
+(No longer so since 2027-01-02: §3, Configuration.)
 A trap for live checks from a worktree: `config`'s `load_dotenv(override=True)` looks for
 `.env` from `config.py`'s folder upwards, and a worktree under `.claude/worktrees/` finds the
 main clone's — its key, and any `DATA_DIR` in it would override a scratch one. So the code

@@ -9,11 +9,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-load_dotenv(override=True)
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -866,6 +863,10 @@ def split_list(text: str) -> list[str]:
 class Settings(BaseSettings):
     """Runtime settings loaded from the environment / ``.env`` file.
 
+    The environment comes first and the app folder's ``.env`` after it, so a
+    scratch ``DATA_DIR`` or a made-up key set for one run holds whatever the
+    file says. An empty variable counts as not set: the file's value is used.
+
     Attributes:
         openai_api_key: API key used to authenticate with the OpenAI audio API.
         temp_dir: Directory for transient working files (segments, outputs).
@@ -973,13 +974,15 @@ class Settings(BaseSettings):
     live_keywords: str = Field(default="")
     live_prompt: str = Field(default="")
     # Not for .env: the page hands the key typed into its Settings to the live
-    # session it starts under this name. OPENAI_API_KEY cannot carry it: the
-    # session's own load_dotenv(override=True) replaces that one with what
-    # .env says, an empty `OPENAI_API_KEY=` line included.
+    # session it starts under this name, not as OPENAI_API_KEY. A typed key only
+    # stands in for a missing one: a key the session finds in .env comes first
+    # (cli._live_request), and the environment would win over the file.
     live_api_key: str | None = Field(default=None, repr=False)
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # The app's own file, wherever the app is started from: a bare ".env" is
+        # looked for in the current folder, which may be another project's.
+        env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
         # `SEGMENT_DURATION_MINUTES=` in .env means "not set", not a startup error.

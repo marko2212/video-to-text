@@ -7,8 +7,10 @@ splitting) share one implementation. This module is UI-agnostic — it never
 imports Streamlit.
 """
 
+import itertools
 import re
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -96,8 +98,82 @@ def safe_name(filename: str) -> str:
     return name or "upload"
 
 
+def _names_for(path: Path) -> Iterator[Path]:
+    """Yield ``call.wav``, then ``call (2).wav``, ``call (3).wav`` and so on.
+
+    Args:
+        path: The path wanted first.
+
+    Yields:
+        That path, then the same one with a number after its stem.
+    """
+    yield path
+    for number in itertools.count(2):
+        yield path.with_name(f"{path.stem} ({number}){path.suffix}")
+
+
+def _holds(path: Path, content: memoryview) -> bool:
+    """Return whether a file holds exactly this content.
+
+    Args:
+        path: The file.
+        content: What it is compared with, a megabyte at a time.
+
+    Returns:
+        False also when it is no file, or cannot be read.
+    """
+    block = 1024 * 1024
+    try:
+        if path.stat().st_size != len(content):
+            return False
+        with path.open("rb") as file:
+            return all(
+                file.read(block) == bytes(content[start : start + block])
+                for start in range(0, len(content), block)
+            )
+    except OSError:
+        return False
+
+
+def _keep_as(path: Path, content: memoryview) -> bool:
+    """Write a new file, or use the one of that name when it is the same.
+
+    Args:
+        path: The file to write.
+        content: What it holds.
+
+    Returns:
+        False when the name belongs to a different file.
+
+    Raises:
+        OSError: If the file cannot be written.
+    """
+    created = False
+    try:
+        # "x": fails on a name that is taken, also by another tab just now.
+        with path.open("xb") as file:
+            created = True
+            file.write(content)
+    except FileExistsError:
+        if not _holds(path, content):
+            return False
+        # As new as this upload: working copies are cleared by their age.
+        path.touch()
+    except OSError:
+        if created:
+            # A full disk: half a copy would keep the name taken.
+            path.unlink(missing_ok=True)
+        raise
+    return True
+
+
 def save_uploaded_file(uploaded_file: Any) -> Path:
     """Persist an uploaded file to the configured uploads directory.
+
+    A copy that is there already is never written over: it may belong to
+    another upload of the same name (a queue, another tab), and a run may be
+    reading it. A different file gets the next free name (``call (2).wav``);
+    the same file uploaded again uses the copy it has.
 
     Args:
         uploaded_file: A Streamlit ``UploadedFile`` (anything exposing a ``name``
@@ -105,9 +181,15 @@ def save_uploaded_file(uploaded_file: Any) -> Path:
 
     Returns:
         Path to the stored file.
+
+    Raises:
+        OSError: If the copy cannot be written.
     """
-    destination = get_settings().upload_dir / safe_name(uploaded_file.name)
-    destination.write_bytes(uploaded_file.getbuffer())
+    wanted = get_settings().upload_dir / safe_name(uploaded_file.name)
+    with uploaded_file.getbuffer() as content:
+        destination = next(
+            path for path in _names_for(wanted) if _keep_as(path, content)
+        )
     logger.info("Saved upload to %s", destination)
     return destination
 

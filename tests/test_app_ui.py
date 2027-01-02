@@ -234,6 +234,17 @@ def test_no_timing_is_shown_when_it_was_not_recorded(tmp_path):
     assert not any("Finished in" in caption.value for caption in test.caption)
 
 
+def test_the_result_is_read_only_and_wraps(tmp_path):
+    """A text box took edits and dropped them: nothing ever read them back."""
+    test = _run_results(tmp_path, 1.0)
+    [box] = test.code
+    assert box.value == "hello"
+    # Plain text on wrapped lines, not one line per paragraph to scroll along.
+    assert box.language == "plaintext"
+    assert box.proto.wrap_lines
+    assert not test.text_area
+
+
 _FAILED_RUN_SCRIPT = """
 import streamlit as st
 import app

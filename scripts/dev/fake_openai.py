@@ -14,8 +14,9 @@ Usage (the page must be an isolated copy: scratch ``DATA_DIR`` / ``TEMP_DIR`` /
     set SEGMENT_DURATION_MINUTES=1
     streamlit run app.py --server.port 8597
 
-Run it from a folder without the project's ``.env``, or the real key is sent
-to this server (it reads no headers, but there is no reason to send it).
+Set ``OPENAI_API_KEY`` as above: left out or empty, the real key of the
+project's ``.env`` is sent to this server (it reads no headers, but there is no
+reason to send it). A variable with a value wins over ``.env``.
 
 The tests start it in a thread through :func:`make_handler`, with a list that
 collects the form fields of every request (all but the audio file), to see

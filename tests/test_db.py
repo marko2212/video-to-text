@@ -1,6 +1,15 @@
 """Tests for the SQLite history layer."""
 
+import re
+import shutil
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+import config
 import db
+from exceptions import BackupError
 
 
 def test_add_and_get_roundtrip():
@@ -229,3 +238,107 @@ def test_a_title_is_stored_beside_the_file_name():
     assert db.get_transcription(record_id)["filename"] == "Meeting Recording.mp4"
     # History labels are built from the lightweight list.
     assert db.list_transcriptions()[0]["title"] == "Budget"
+
+
+def _add(name: str) -> int:
+    return db.add_transcription(name, "audio", "whisper-1", False, f"said in {name}")
+
+
+def _files() -> list[str]:
+    folder = config.get_settings().data_dir
+    return sorted(path.name for path in folder.iterdir() if path.is_file())
+
+
+def test_a_backup_is_one_whole_file_beside_the_history():
+    db.init_db()
+    _add("a.mp3")
+    db.set_preference("source", "folder")
+    # Held open, so the newest row is still in the -wal file: a copy of the
+    # database file alone would lose it.
+    with closing(db._connect()) as app:
+        app.execute("SELECT COUNT(*) FROM transcriptions").fetchone()
+        _add("č.mp3")
+        copy, rows = db.backup()
+    db.delete_transcription(1)
+
+    assert rows == 2
+    name = r"transcriptions\.db-backup-\d{4}-\d\d-\d\d-\d{6}"
+    assert re.fullmatch(name, copy.name)
+    assert _files() == ["transcriptions.db", copy.name]  # no -wal of its own
+
+    # Put in the place of a lost history, it gives everything back.
+    database = config.get_settings().data_dir / "transcriptions.db"
+    database.unlink()
+    shutil.copy(copy, database)
+    db.init_db()
+    assert [r["filename"] for r in db.list_transcriptions()] == ["č.mp3", "a.mp3"]
+    assert db.get_preferences() == {"source": "folder"}
+
+
+def test_a_backup_never_replaces_another(monkeypatch):
+    class _Stopped(db.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 2, 3, 4, 5)
+
+    monkeypatch.setattr(db, "datetime", _Stopped)
+    db.init_db()
+    _add("a.mp3")
+    copy, _ = db.backup()
+    before = copy.read_bytes()
+    _add("b.mp3")
+
+    with pytest.raises(BackupError, match="was not written over"):
+        db.backup()
+
+    assert copy.name == "transcriptions.db-backup-2027-01-02-030405"
+    assert copy.read_bytes() == before
+    labelled, rows = db.backup(label="before-rename")
+    assert (labelled.name, rows) == (f"{copy.name}-before-rename", 2)
+
+
+@pytest.mark.parametrize("damaged", ["the table", "a long text"])
+def test_a_damaged_history_gives_no_backup(damaged):
+    """A copy of a broken file must not stand there looking like a good one."""
+    db.init_db()
+    # Of many rows SQLite cannot read them all; of one long one only the
+    # integrity check sees that a part of its text is gone.
+    rows, words = (200, 100) if damaged == "the table" else (1, 50_000)
+    for index in range(rows):
+        db.add_transcription(
+            f"{index}.mp3", "audio", "whisper-1", False, "word " * words
+        )
+    database = config.get_settings().data_dir / "transcriptions.db"
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    content = bytearray(database.read_bytes())
+    content[40960:45056] = b"\xff" * 4096  # one page, the eleventh
+    database.write_bytes(content)
+
+    with pytest.raises(BackupError, match=r"malformed|integrity check"):
+        db.backup()
+
+    assert not any("backup" in name for name in _files())
+
+
+def test_without_a_history_there_is_nothing_to_back_up():
+    with pytest.raises(BackupError, match="There is no history to copy"):
+        db.backup()
+    assert _files() == []  # not even an empty database
+
+
+def test_what_make_backup_runs_says_where_the_copy_is(monkeypatch, caplog):
+    import runpy
+
+    script = str(config.BASE_DIR / "scripts" / "backup_history.py")
+    with pytest.raises(SystemExit, match="There is no history to copy"):
+        runpy.run_path(script, run_name="__main__")
+
+    db.init_db()
+    _add("secret plan.mp3")
+    with caplog.at_level("INFO"):
+        runpy.run_path(script, run_name="__main__")
+
+    [copy] = config.get_settings().data_dir.glob("*-backup-*")
+    assert f"Backup: {copy} (1 entries" in caplog.text
+    assert "secret" not in caplog.text
