@@ -1337,10 +1337,10 @@ log of that night). What follows is why it is the way it is.
   to the running server, which a test that imports `app` found out ("not registered"),
   and the same definition given again is neither an error nor a warning. Not
   `st.code(height=…)`, which keeps its own button in place (seen 2027-01-02, on the
-  finished transcript) but has no "follow the newest text". The fragment runs only while a session does. **The tab
-  is offered only where the folder source is** (`_local_files_allowed`): a hosted copy
-  would listen to its server's sound card with the owner's key, which an existing test of
-  that rule caught. While a recording is transcribed on the same page, the tab's controls
+  finished transcript) but has no "follow the newest text". The fragment runs only while
+  a session does. **The tab is offered only where the folder source is**
+  (`_local_files_allowed`): a hosted copy would listen to its server's sound card with the
+  owner's key, which an existing test of that rule caught. While a recording is transcribed on the same page, the tab's controls
   are locked and its view waits (fragments wait for the script thread); the session
   itself goes on, and a second browser tab shows it. The tab's fields and the chosen
   answer model keep their values through Start and Stop: their keys are assigned to
@@ -2509,8 +2509,8 @@ log of that night). What follows is why it is the way it is.
   History entries). That run draws every control `disabled` (not part of a widget's
   identity, so values survive) and runs the job at the very end of the script, into a
   container under Start, so the whole page is drawn first. (The result box was locked
-  too, since editing it is a widget change; since 2027-01-02 it is no widget.) History is an `st.fragment`: its reruns
-  wait for the job instead of cancelling it (Streamlit never preempts a running script
+  too, since editing it is a widget change; since 2027-01-02 it is no widget.)
+  History is an `st.fragment`: its reruns wait for the job instead of cancelling it (Streamlit never preempts a running script
   for a fragment rerun); Delete is an `on_click` callback and downloads use
   `on_click="ignore"`. Verified live: opening a History entry 5 s into a 33 s run did
   not stop it.
